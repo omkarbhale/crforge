@@ -150,7 +150,9 @@ final class TickEventLog implements WorldObserver {
    * @param present the ids of the entities in the frame they are told in
    */
   Map<Integer, MakerFrame> makers(int tick, Set<Integer> present) {
-    makers.entrySet().removeIf(e -> !makersShown.contains(e.getKey()) && tick > e.getValue().tick() + 3);
+    makers
+        .entrySet()
+        .removeIf(e -> !makersShown.contains(e.getKey()) && tick > e.getValue().tick() + 3);
     makersShown.removeIf(
         id -> {
           if (present.contains(id)) {
@@ -279,7 +281,8 @@ final class TickEventLog implements WorldObserver {
       int index,
       int count) {
     if (!stopped) {
-      makers.put(child.getId(), new Made(tick, maker, rowName(maker), makerKind(kind), index, count));
+      makers.put(
+          child.getId(), new Made(tick, maker, rowName(maker), makerKind(kind), index, count));
     }
   }
 

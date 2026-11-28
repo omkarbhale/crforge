@@ -314,16 +314,18 @@ class TickMakerTest {
   void unshownMakingLetGo() {
     Played played = new Played().play(1, "Witch", 0, 9000, 6000).run(200);
     TickEventLog log = new TickEventLog();
-    CharacterEntity unshown = played.battle.getWorld().present().stream()
-        .filter(CharacterEntity.class::isInstance).map(CharacterEntity.class::cast).findFirst().orElseThrow();
+    CharacterEntity unshown =
+        played.battle.getWorld().present().stream()
+            .filter(CharacterEntity.class::isInstance)
+            .map(CharacterEntity.class::cast)
+            .findFirst()
+            .orElseThrow();
     int shownId = unshown.getId();
-    log.characterMade(
-        10, unshown, unshown, org.crforge.core.battle.unit.MakerKind.SPAWN, 0, 1);
+    log.characterMade(10, unshown, unshown, org.crforge.core.battle.unit.MakerKind.SPAWN, 0, 1);
     assertThat(log.makers(11, Set.of(shownId))).containsKey(shownId);
     assertThat(log.makers(50, Set.of(shownId))).containsKey(shownId);
     assertThat(log.makers(51, Set.of())).isEmpty();
-    log.characterMade(
-        20, unshown, unshown, org.crforge.core.battle.unit.MakerKind.SPAWN, 0, 1);
+    log.characterMade(20, unshown, unshown, org.crforge.core.battle.unit.MakerKind.SPAWN, 0, 1);
     assertThat(log.makers(23, Set.of())).containsKey(shownId);
     assertThat(log.makers(24, Set.of())).isEmpty();
   }
