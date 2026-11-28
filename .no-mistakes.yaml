@@ -7,12 +7,19 @@
 # game-tables data secret and Actions is re-enabled.
 no_ci: true
 
+# The lint step runs spotlessCheck (formatting and the license header) over every module. Like
+# the test step, its agent's shell has no java on PATH, so it sets JAVA_HOME the same way.
 # The test step runs the unit tests of every module except conformance (golden and reference
 # battles, owned by local validation). The test agent's shell has no java on PATH, so set
 # JAVA_HOME (overridable from the environment). The tables come from the game's asset CDN once
 # and are built into the cache (~/.crforge, or $CRFORGE_CACHE); later runs read the cache and
 # fetch nothing.
 commands:
+  lint: >-
+    JAVA_HOME="${JAVA_HOME:-/home/omkar/tools/jdk-21.0.12.1+1}"
+    GRADLE_OPTS="-Xmx512m"
+    ./gradlew --no-daemon --console=plain -Dorg.gradle.jvmargs=-Xmx768m
+    spotlessCheck
   test: >-
     JAVA_HOME="${JAVA_HOME:-/home/omkar/tools/jdk-21.0.12.1+1}"
     GRADLE_OPTS="-Xmx512m"
@@ -26,3 +33,8 @@ test:
     Run only the configured test command (the unit tests of :core, :presentation-api, :desktop,
     :tables and :env). Do not run conformance, golden capture or reference battles, do not launch
     the desktop app, and do not open a viewer or window.
+
+lint:
+  instructions: |
+    Run only the configured lint command (spotlessCheck across every module). Do not look for java
+    on PATH or JAVA_HOME yourself; the command sets the JDK. Do not run tests, builds or the app.
