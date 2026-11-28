@@ -314,7 +314,7 @@ class TickMakerTest {
   void unshownMakingLetGo() {
     Played played = new Played().play(1, "Witch", 0, 9000, 6000).run(200);
     TickEventLog log = new TickEventLog();
-    CharacterEntity unshown = played.battle.getWorld().getAliveEntities().stream()
+    CharacterEntity unshown = played.battle.getWorld().present().stream()
         .filter(CharacterEntity.class::isInstance).map(CharacterEntity.class::cast).findFirst().orElseThrow();
     int shownId = unshown.getId();
     log.characterMade(
