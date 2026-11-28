@@ -74,6 +74,11 @@ import java.util.Objects;
  *     leaves. The battle sets no other animation parameter and holds no default; a parameter never
  *     set is absent, and the list is empty for an entity with none set and when the frame was built
  *     without them
+ * @param maker what made a character outside a card play (a spawner, a death, an action, an
+ *     ability, a projectile's impact, a Clone or a morph), its kind and the character's index and
+ *     count in the batch made with it, held for the character's life; {@link MakerFrame#NONE} for a
+ *     card play's unit, anything else the battle did not make so, a character made before the
+ *     plugin followed the battle, and a frame built without one
  */
 public record EntityFrame(
     int id,
@@ -108,7 +113,8 @@ public record EntityFrame(
     boolean charging,
     ForcedAnimationFrame forcedAnimation,
     int carrierId,
-    List<AnimationParameterFrame> animationParameters) {
+    List<AnimationParameterFrame> animationParameters,
+    MakerFrame maker) {
 
   /**
    * The carrier id of an entity that rides on nothing, and of a frame built without one. No entity
@@ -139,12 +145,89 @@ public record EntityFrame(
         List.copyOf(
             Objects.requireNonNull(
                 animationParameters, "animationParameters; an empty list stands for none"));
+    Objects.requireNonNull(maker, "maker; MakerFrame.NONE stands for none");
   }
 
   /**
-   * A frame with no animation parameters. Kept on purpose: crforge-render builds against this
-   * module live, and its tests and harness tools construct frames with this signature, so removing
-   * it breaks them.
+   * A frame with no maker ({@link MakerFrame#NONE}). Kept on purpose: crforge-render builds against
+   * this module live, and its tests and harness tools construct frames with this signature, so
+   * removing it breaks them.
+   */
+  public EntityFrame(
+      int id,
+      EntityKind kind,
+      int side,
+      String name,
+      int x,
+      int y,
+      int radius,
+      int hitPoints,
+      int maxHitPoints,
+      int shield,
+      int maxShield,
+      boolean air,
+      boolean king,
+      EntityState state,
+      boolean deploying,
+      boolean hidden,
+      boolean hasTarget,
+      int targetX,
+      int targetY,
+      int headingX,
+      int headingY,
+      int aimX,
+      int aimY,
+      int height,
+      List<StatusFrame> statuses,
+      boolean isClone,
+      int level,
+      AttackFrame attack,
+      int chargeProgress,
+      boolean charging,
+      ForcedAnimationFrame forcedAnimation,
+      int carrierId,
+      List<AnimationParameterFrame> animationParameters) {
+    this(
+        id,
+        kind,
+        side,
+        name,
+        x,
+        y,
+        radius,
+        hitPoints,
+        maxHitPoints,
+        shield,
+        maxShield,
+        air,
+        king,
+        state,
+        deploying,
+        hidden,
+        hasTarget,
+        targetX,
+        targetY,
+        headingX,
+        headingY,
+        aimX,
+        aimY,
+        height,
+        statuses,
+        isClone,
+        level,
+        attack,
+        chargeProgress,
+        charging,
+        forcedAnimation,
+        carrierId,
+        animationParameters,
+        MakerFrame.NONE);
+  }
+
+  /**
+   * A frame with no animation parameters and no maker. Kept on purpose: crforge-render builds
+   * against this module live, and its tests and harness tools construct frames with this signature,
+   * so removing it breaks them.
    */
   public EntityFrame(
       int id,

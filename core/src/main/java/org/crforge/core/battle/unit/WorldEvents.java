@@ -1292,6 +1292,22 @@ public final class WorldEvents {
   }
 
   /**
+   * Tells every observer that a character was made outside a card play.
+   *
+   * @param maker what made it
+   * @param child the character, with its id
+   * @param kind how it was made
+   * @param index its index in its batch
+   * @param count how many characters its batch makes
+   */
+  void characterMade(
+      BattleEntity maker, CharacterEntity child, MakerKind kind, int index, int count) {
+    for (WorldObserver observer : observers) {
+      observer.characterMade(tick(), maker, child, kind, index, count);
+    }
+  }
+
+  /**
    * A spawn created a child and registered it, inside the pass that ran the spawn: its registration
    * visit is done and its first-tick immunity set.
    */

@@ -1099,7 +1099,7 @@ public final class AreaEffectEntity extends BattleEntity implements ActionOwner,
     }
     for (int i = 0; i < due - done; i++) {
       int angle = spawnOrder[done % total] * 360 / total;
-      world.getSpawns().areaSpawn(this, angle, radius);
+      world.getSpawns().areaSpawn(this, angle, radius, done + i, total);
     }
   }
 
