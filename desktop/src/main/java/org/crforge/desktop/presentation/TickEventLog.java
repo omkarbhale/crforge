@@ -15,10 +15,12 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import org.crforge.core.battle.BattleEntity;
+import org.crforge.core.battle.unit.AreaEffectEntity;
 import org.crforge.core.battle.unit.CharacterEntity;
 import org.crforge.core.battle.unit.WorldEntity;
 import org.crforge.core.battle.unit.WorldObserver;
 import org.crforge.core.pathfinding.target.TargetView;
+import org.crforge.presentation.AreaHitPassFrame;
 import org.crforge.presentation.DashFrame;
 import org.crforge.presentation.DashMoment;
 import org.crforge.presentation.DeathCause;
@@ -27,13 +29,13 @@ import org.crforge.presentation.ForcedAnimationFrame;
 import org.crforge.presentation.StrikeFrame;
 
 /**
- * Collects a tick's deaths, strikes and dash moments for a plugin, and the forced animation each
- * entity was last told to show and the animation parameters it was last told to hold, as values
- * copied while the battle tells them. It only reads what it is handed and only listens; the host
- * drains it after each step. An entity is reported dead once, under the first cause told. A morph,
- * a plain removal and a spawner leaving at its limit tell none of the hooks here, so they are no
- * deaths. A forced animation run or an animation parameter set before the log was attached was not
- * heard, so it is not known.
+ * Collects a tick's deaths, strikes, dash moments and area hit passes for a plugin, and the forced
+ * animation each entity was last told to show and the animation parameters it was last told to
+ * hold, as values copied while the battle tells them. It only reads what it is handed and only
+ * listens; the host drains it after each step. An entity is reported dead once, under the first
+ * cause told. A morph, a plain removal and a spawner leaving at its limit tell none of the hooks
+ * here, so they are no deaths. A forced animation run or an animation parameter set before the log
+ * was attached was not heard, so it is not known.
  */
 final class TickEventLog implements WorldObserver {
 
@@ -42,6 +44,8 @@ final class TickEventLog implements WorldObserver {
   private final List<StrikeFrame> strikes = new ArrayList<>();
 
   private final List<DashFrame> dashes = new ArrayList<>();
+
+  private final List<AreaHitPassFrame> areaHitPasses = new ArrayList<>();
 
   /**
    * The forced animation each entity was last told to run, by id, in the order first told; one not
@@ -66,6 +70,7 @@ final class TickEventLog implements WorldObserver {
     deaths.clear();
     strikes.clear();
     dashes.clear();
+    areaHitPasses.clear();
     forced.clear();
     parameters.clear();
   }
@@ -74,6 +79,13 @@ final class TickEventLog implements WorldObserver {
   List<DashFrame> drainDashes() {
     List<DashFrame> drained = List.copyOf(dashes);
     dashes.clear();
+    return drained;
+  }
+
+  /** The area hit passes told since the last drain. */
+  List<AreaHitPassFrame> drainAreaHitPasses() {
+    List<AreaHitPassFrame> drained = List.copyOf(areaHitPasses);
+    areaHitPasses.clear();
     return drained;
   }
 
@@ -176,6 +188,30 @@ final class TickEventLog implements WorldObserver {
   public void dashLanded(
       int tick, CharacterEntity unit, WorldEntity hit, int damage, boolean area) {
     dash(unit, DashMoment.LANDED);
+  }
+
+  /**
+   * An area effect's update: one on which a hit fell is a hit pass. The filter form's update counts
+   * one hit on the update a pass is due, whether or not anything was in reach; the other form
+   * counts the hits that fell in the step.
+   */
+  @Override
+  public void areaEffectUpdated(
+      int tick,
+      AreaEffectEntity areaEffect,
+      int before,
+      int after,
+      int hits,
+      int radius,
+      List<Integer> damages) {
+    if (!stopped && hits >= 1) {
+      areaHitPasses.add(
+          new AreaHitPassFrame(
+              areaEffect.getId(),
+              areaEffect.getData().name(),
+              areaEffect.getX(),
+              areaEffect.getY()));
+    }
   }
 
   @Override

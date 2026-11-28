@@ -350,6 +350,40 @@ class PresentationApiTest {
     assertThatThrownBy(() -> new DashFrame(1, null)).isInstanceOf(NullPointerException.class);
   }
 
+  /** The frame without area hit passes is held for crforge-render, whose tests construct frames. */
+  @Test
+  @DisplayName(
+      "a frame tells its area hit passes, copied and unmodifiable; the constructors from before"
+          + " them tell none; a pass's name is never null")
+  void areaHitPasses() {
+    List<DashFrame> dashes = List.of(new DashFrame(1, DashMoment.STARTED));
+    TickFrame before =
+        new TickFrame(
+            7, 350, false, -1, List.of(), false, 1, List.of(), 0, 0, 0, 0, 0, List.of(), List.of(),
+            List.of(), dashes);
+    assertThat(before.areaHitPasses()).isEmpty();
+    assertThat(before.dashes()).isEqualTo(dashes);
+    assertThat(frame(List.of(), List.of()).areaHitPasses()).isEmpty();
+
+    List<AreaHitPassFrame> passes =
+        new ArrayList<>(
+            List.of(
+                new AreaHitPassFrame(3, "Poison", 4500, 22_000),
+                new AreaHitPassFrame(4, "Zap", 9000, 9000)));
+    TickFrame frame =
+        new TickFrame(
+            7, 350, false, -1, List.of(), false, 1, List.of(), 0, 0, 0, 0, 0, List.of(), List.of(),
+            List.of(), dashes, passes);
+    passes.clear();
+    assertThat(frame.areaHitPasses()).extracting(AreaHitPassFrame::id).containsExactly(3, 4);
+    assertThat(frame.areaHitPasses().get(0).name()).isEqualTo("Poison");
+    assertThat(frame).isNotEqualTo(before);
+    assertThatThrownBy(() -> frame.areaHitPasses().clear())
+        .isInstanceOf(UnsupportedOperationException.class);
+    assertThatThrownBy(() -> new AreaHitPassFrame(1, null, 0, 0))
+        .isInstanceOf(NullPointerException.class);
+  }
+
   /** That signature is held for crforge-render, whose tests construct frames with events. */
   @Test
   @DisplayName("the constructor from before card plays tells its events and no play")

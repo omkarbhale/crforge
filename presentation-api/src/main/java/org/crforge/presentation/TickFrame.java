@@ -40,6 +40,10 @@ import java.util.List;
  * @param dashes the moments of characters' dashes in the tick just run: wind-ups started, dashes
  *     started and dashes landed, in the order the battle ran them. A battle's first frame carries
  *     none, whatever its tick
+ * @param areaHitPasses the hit passes area effects ran in the tick just run, one for each update of
+ *     an area effect on which its hits fell, whether or not they reached anything, in the order the
+ *     battle ran them. A battle's first frame carries none, whatever its tick, and neither does a
+ *     frame built without them
  */
 public record TickFrame(
     int tick,
@@ -58,7 +62,8 @@ public record TickFrame(
     List<DeathFrame> deaths,
     List<StrikeFrame> strikes,
     List<CardPlayFrame> plays,
-    List<DashFrame> dashes) {
+    List<DashFrame> dashes,
+    List<AreaHitPassFrame> areaHitPasses) {
 
   public TickFrame {
     entities = List.copyOf(entities);
@@ -67,6 +72,51 @@ public record TickFrame(
     strikes = List.copyOf(strikes);
     plays = List.copyOf(plays);
     dashes = List.copyOf(dashes);
+    areaHitPasses = List.copyOf(areaHitPasses);
+  }
+
+  /**
+   * A frame with deaths, strikes, card plays and dash moments but no area hit passes. Kept on
+   * purpose: crforge-render builds against this module live, and its tests construct frames with
+   * this signature, so removing it breaks them.
+   */
+  public TickFrame(
+      int tick,
+      int timeMs,
+      boolean ended,
+      int winner,
+      List<EntityFrame> entities,
+      boolean overtime,
+      int elixirRate,
+      List<SideFrame> sides,
+      int section,
+      int sectionLeftMs,
+      int endTimerMs,
+      int tiebreakMs,
+      int nextCardCooldownMs,
+      List<DeathFrame> deaths,
+      List<StrikeFrame> strikes,
+      List<CardPlayFrame> plays,
+      List<DashFrame> dashes) {
+    this(
+        tick,
+        timeMs,
+        ended,
+        winner,
+        entities,
+        overtime,
+        elixirRate,
+        sides,
+        section,
+        sectionLeftMs,
+        endTimerMs,
+        tiebreakMs,
+        nextCardCooldownMs,
+        deaths,
+        strikes,
+        plays,
+        dashes,
+        List.of());
   }
 
   /**
