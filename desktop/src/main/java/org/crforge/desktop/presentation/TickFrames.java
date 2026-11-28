@@ -31,6 +31,7 @@ import org.crforge.presentation.EntityFrame;
 import org.crforge.presentation.EntityKind;
 import org.crforge.presentation.EntityState;
 import org.crforge.presentation.ForcedAnimationFrame;
+import org.crforge.presentation.MakerFrame;
 import org.crforge.presentation.SideFrame;
 import org.crforge.presentation.StatusFrame;
 import org.crforge.presentation.StrikeFrame;
@@ -164,13 +165,46 @@ final class TickFrames {
       Map<Integer, ForcedAnimationFrame> forced,
       Map<Integer, Map<String, Integer>> parameters,
       List<AreaHitPassFrame> areaHitPasses) {
+    return of(
+        frame, deaths, strikes, plays, areas, dashes, forced, parameters, areaHitPasses, Map.of());
+  }
+
+  /**
+   * A plugin's frame with the tick's events, each side's deploy area, the forced animations, the
+   * animation parameters, the area hit passes and what made each character.
+   *
+   * @param deaths what died in the tick just run; none on a battle's first frame
+   * @param strikes the attacks' hits that landed in it; none on a battle's first frame
+   * @param plays the card plays that ran in it and put their card down; none on a battle's first
+   *     frame
+   * @param areas each side's deploy area by side; a side with none is told {@link DeployArea#NONE}
+   * @param dashes the dash moments of the tick just run; none on a battle's first frame
+   * @param forced the forced animation each entity shows, by id; an entity absent shows none
+   * @param parameters the animation parameters each entity holds, by id, each by name in the order
+   *     first set; an entity absent holds none
+   * @param areaHitPasses the area effects' hit passes of the tick just run; none on a battle's
+   *     first frame
+   * @param makers what made each character, by id; a character absent was made by none told
+   */
+  static TickFrame of(
+      BattleFrame frame,
+      List<DeathFrame> deaths,
+      List<StrikeFrame> strikes,
+      List<CardPlayFrame> plays,
+      List<DeployArea> areas,
+      List<DashFrame> dashes,
+      Map<Integer, ForcedAnimationFrame> forced,
+      Map<Integer, Map<String, Integer>> parameters,
+      List<AreaHitPassFrame> areaHitPasses,
+      Map<Integer, MakerFrame> makers) {
     List<EntityFrame> entities = new ArrayList<>(frame.entities().size());
     for (EntityView view : frame.entities()) {
       entities.add(
           entity(
               view,
               forced.getOrDefault(view.id(), ForcedAnimationFrame.NONE),
-              parameters.getOrDefault(view.id(), Map.of())));
+              parameters.getOrDefault(view.id(), Map.of()),
+              makers.getOrDefault(view.id(), MakerFrame.NONE)));
     }
     List<SideFrame> sides = new ArrayList<>(frame.sides().size());
     for (SideView view : frame.sides()) {
@@ -271,7 +305,10 @@ final class TickFrames {
   }
 
   private static EntityFrame entity(
-      EntityView view, ForcedAnimationFrame forced, Map<String, Integer> parameters) {
+      EntityView view,
+      ForcedAnimationFrame forced,
+      Map<String, Integer> parameters,
+      MakerFrame maker) {
     List<AnimationParameterFrame> animation = new ArrayList<>(parameters.size());
     parameters.forEach((name, value) -> animation.add(new AnimationParameterFrame(name, value)));
     return new EntityFrame(
@@ -307,7 +344,8 @@ final class TickFrames {
         view.charge().charging(),
         forced,
         view.carrierId() == EntityView.NO_CARRIER ? EntityFrame.NO_CARRIER : view.carrierId(),
-        animation);
+        animation,
+        maker);
   }
 
   /**

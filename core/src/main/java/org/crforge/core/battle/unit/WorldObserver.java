@@ -514,6 +514,29 @@ public interface WorldObserver {
       int tick, SpawnHost source, CharacterEntity child, int createdX, int createdY) {}
 
   /**
+   * A character was made outside a card play: by a spawner, a death, an action, an ability, a
+   * projectile's impact, a Clone or a morph. Told once for each character, as its making is done
+   * and after the making's own tell ({@link #characterSpawned}, {@link #morphed}, {@link #cloned},
+   * {@link #ghostSummonSpawned}). It changes nothing the battle computes.
+   *
+   * <p>A batch is what one making makes at once: one firing of a spawner, one death spawn row, one
+   * spawn row's run, one impact. An area effect's spawner makes one character at a time over its
+   * life; each is told by its number among the spawns that life holds. A making of a single
+   * character is a batch of one.
+   *
+   * @param tick the battle tick
+   * @param maker what made it: the spawner, the dying object, the action's owner, the unit whose
+   *     ability fired, the projectile, the Clone's area effect or the unit morphed. A carrier makes
+   *     its riders in a card play before the holder gives it its id, so its id is read later
+   * @param child the character, with its id
+   * @param kind how it was made
+   * @param index its index in its batch, from 0, in the order the batch was made
+   * @param count how many characters its batch makes
+   */
+  default void characterMade(
+      int tick, BattleEntity maker, CharacterEntity child, MakerKind kind, int index, int count) {}
+
+  /**
    * A run started or stopped listening for destroyed objects.
    *
    * @param tick the tick it happened on

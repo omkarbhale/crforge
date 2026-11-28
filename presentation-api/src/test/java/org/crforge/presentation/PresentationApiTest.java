@@ -278,6 +278,41 @@ class PresentationApiTest {
   /** Those signatures are held for crforge-render, whose tests and tools construct frames. */
   @Test
   @DisplayName(
+      "the constructors from before the maker tell none; a maker is its id, row name, kind and the"
+          + " unit's index and count in its batch, none of them null")
+  void maker() {
+    EntityFrame rider = withCarrier(entity(1), 7);
+    EntityFrame parameters =
+        withParameters(rider, List.of(new AnimationParameterFrame("PropState", 2)));
+    for (EntityFrame old :
+        List.of(
+            entity(1),
+            withLevel(entity(1), 11),
+            withAttack(entity(1), AttackFrame.NONE),
+            rider,
+            parameters)) {
+      assertThat(old.maker()).isEqualTo(MakerFrame.NONE);
+    }
+    assertThat(MakerFrame.NONE.id()).isEqualTo(MakerFrame.NO_MAKER);
+    assertThat(MakerFrame.NONE.kind()).isEqualTo(MakerKind.NONE);
+    assertThat(MakerFrame.NONE.name()).isEmpty();
+    MakerFrame witch = new MakerFrame(9, "Witch", MakerKind.SPAWN, 2, 4);
+    EntityFrame skeleton = withMaker(parameters, witch);
+    assertThat(skeleton.maker()).isEqualTo(witch);
+    assertThat(skeleton.carrierId()).isEqualTo(7);
+    assertThat(skeleton.animationParameters()).isEqualTo(parameters.animationParameters());
+    assertThat(withMaker(parameters, MakerFrame.NONE)).isEqualTo(parameters);
+    assertThat(skeleton).isNotEqualTo(parameters);
+    assertThatThrownBy(() -> withMaker(parameters, null)).isInstanceOf(NullPointerException.class);
+    assertThatThrownBy(() -> new MakerFrame(9, null, MakerKind.SPAWN, 0, 1))
+        .isInstanceOf(NullPointerException.class);
+    assertThatThrownBy(() -> new MakerFrame(9, "Witch", null, 0, 1))
+        .isInstanceOf(NullPointerException.class);
+  }
+
+  /** Those signatures are held for crforge-render, whose tests and tools construct frames. */
+  @Test
+  @DisplayName(
       "the constructors from before the carrier tell none; the carrier is the id of the character"
           + " ridden on")
   void carrier() {
@@ -658,6 +693,44 @@ class PresentationApiTest {
         old.isClone(),
         old.level(),
         attack);
+  }
+
+  private static EntityFrame withMaker(EntityFrame old, MakerFrame maker) {
+    return new EntityFrame(
+        old.id(),
+        old.kind(),
+        old.side(),
+        old.name(),
+        old.x(),
+        old.y(),
+        old.radius(),
+        old.hitPoints(),
+        old.maxHitPoints(),
+        old.shield(),
+        old.maxShield(),
+        old.air(),
+        old.king(),
+        old.state(),
+        old.deploying(),
+        old.hidden(),
+        old.hasTarget(),
+        old.targetX(),
+        old.targetY(),
+        old.headingX(),
+        old.headingY(),
+        old.aimX(),
+        old.aimY(),
+        old.height(),
+        old.statuses(),
+        old.isClone(),
+        old.level(),
+        old.attack(),
+        old.chargeProgress(),
+        old.charging(),
+        old.forcedAnimation(),
+        old.carrierId(),
+        old.animationParameters(),
+        maker);
   }
 
   private static EntityFrame withParameters(

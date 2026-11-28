@@ -42,8 +42,9 @@
  * rider is attached to ({@link org.crforge.presentation.EntityFrame#carrierId}) and the animation
  * parameters the battle set on an entity ({@link
  * org.crforge.presentation.EntityFrame#animationParameters}), and the hit passes area effects ran
- * ({@link org.crforge.presentation.TickFrame#areaHitPasses}), each as the battle holds it; how a
- * view shows them is the plugin's.
+ * ({@link org.crforge.presentation.TickFrame#areaHitPasses}), and what made a character outside a
+ * card play and its place in its batch ({@link org.crforge.presentation.EntityFrame#maker}), each
+ * as the battle holds it; how a view shows them is the plugin's.
  *
  * <h2>Tick-driven</h2>
  *

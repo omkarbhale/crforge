@@ -15,6 +15,8 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import org.crforge.core.battle.BattleEntity;
+import org.crforge.core.battle.projectile.ProjectileEntity;
+import org.crforge.core.battle.spawn.SpawnHost;
 import org.crforge.core.battle.unit.AreaEffectEntity;
 import org.crforge.core.battle.unit.CharacterEntity;
 import org.crforge.core.battle.unit.WorldEntity;
@@ -26,6 +28,8 @@ import org.crforge.presentation.DashMoment;
 import org.crforge.presentation.DeathCause;
 import org.crforge.presentation.DeathFrame;
 import org.crforge.presentation.ForcedAnimationFrame;
+import org.crforge.presentation.MakerFrame;
+import org.crforge.presentation.MakerKind;
 import org.crforge.presentation.StrikeFrame;
 
 /**
@@ -35,7 +39,9 @@ import org.crforge.presentation.StrikeFrame;
  * listens; the host drains it after each step. An entity is reported dead once, under the first
  * cause told. A morph, a plain removal and a spawner leaving at its limit tell none of the hooks
  * here, so they are no deaths. A forced animation run or an animation parameter set before the log
- * was attached was not heard, so it is not known.
+ * was attached was not heard, so it is not known. It also holds what made each character the battle
+ * made outside a card play, for the character's life; one made before the log was attached is not
+ * known.
  */
 final class TickEventLog implements WorldObserver {
 
@@ -59,6 +65,12 @@ final class TickEventLog implements WorldObserver {
    */
   private final Map<Integer, Map<String, Integer>> parameters = new HashMap<>();
 
+  /** What made each character the battle made outside a card play, by id. */
+  private final Map<Integer, Made> makers = new HashMap<>();
+
+  /** The ids of {@link #makers} that have stood in a frame. */
+  private final Set<Integer> makersShown = new HashSet<>();
+
   /** Who has been reported dead. */
   private final Set<Integer> dead = new HashSet<>();
 
@@ -73,6 +85,8 @@ final class TickEventLog implements WorldObserver {
     areaHitPasses.clear();
     forced.clear();
     parameters.clear();
+    makers.clear();
+    makersShown.clear();
   }
 
   /** The dash moments told since the last drain. */
@@ -124,6 +138,44 @@ final class TickEventLog implements WorldObserver {
     parameters.forEach(
         (id, values) -> held.put(id, Collections.unmodifiableMap(new LinkedHashMap<>(values))));
     return Collections.unmodifiableMap(held);
+  }
+
+  /**
+   * What made each character of the frame, by id, held for its life: a character that stood in an
+   * earlier frame and is absent from this one has left, and is let go. One not yet shown is kept
+   * for the frame that first shows it, as a child the holder admits at a later cleanup is.
+   *
+   * @param present the ids of the entities in the frame they are told in
+   */
+  Map<Integer, MakerFrame> makers(Set<Integer> present) {
+    makersShown.removeIf(
+        id -> {
+          if (present.contains(id)) {
+            return false;
+          }
+          makers.remove(id);
+          return true;
+        });
+    Map<Integer, MakerFrame> told = new HashMap<>();
+    makers.forEach(
+        (id, made) -> {
+          if (present.contains(id)) {
+            makersShown.add(id);
+          }
+          told.put(id, made.frame());
+        });
+    return Collections.unmodifiableMap(told);
+  }
+
+  /**
+   * A making as the battle told it. The maker's id is read as the frame is built: a carrier makes
+   * its riders in a card play before the holder gives the carrier its id.
+   */
+  private record Made(BattleEntity maker, String name, MakerKind kind, int index, int count) {
+
+    MakerFrame frame() {
+      return new MakerFrame(maker.getId(), name, kind, index, count);
+    }
   }
 
   /** The deaths told since the last drain. */
@@ -212,6 +264,49 @@ final class TickEventLog implements WorldObserver {
               areaEffect.getX(),
               areaEffect.getY()));
     }
+  }
+
+  @Override
+  public void characterMade(
+      int tick,
+      BattleEntity maker,
+      CharacterEntity child,
+      org.crforge.core.battle.unit.MakerKind kind,
+      int index,
+      int count) {
+    if (!stopped) {
+      makers.put(child.getId(), new Made(maker, rowName(maker), makerKind(kind), index, count));
+    }
+  }
+
+  /** A maker's row name, as its frame's name; for an object no frame shows, the battle's name. */
+  private static String rowName(BattleEntity maker) {
+    if (maker instanceof WorldEntity entity) {
+      return entity.getData().name();
+    }
+    if (maker instanceof AreaEffectEntity area) {
+      return area.getData().name();
+    }
+    if (maker instanceof ProjectileEntity projectile) {
+      return projectile.getData().name();
+    }
+    return maker instanceof SpawnHost host ? host.name() : "";
+  }
+
+  /** The API's name of how the battle made a character. */
+  static MakerKind makerKind(org.crforge.core.battle.unit.MakerKind kind) {
+    return switch (kind) {
+      case SPAWN -> MakerKind.SPAWN;
+      case BUFF_SPAWN -> MakerKind.BUFF_SPAWN;
+      case RIDER -> MakerKind.RIDER;
+      case DEATH_SPAWN -> MakerKind.DEATH_SPAWN;
+      case BUFF_DEATH_SPAWN -> MakerKind.BUFF_DEATH_SPAWN;
+      case ACTION -> MakerKind.ACTION;
+      case ABILITY -> MakerKind.ABILITY;
+      case IMPACT -> MakerKind.IMPACT;
+      case CLONE -> MakerKind.CLONE;
+      case MORPH -> MakerKind.MORPH;
+    };
   }
 
   @Override
