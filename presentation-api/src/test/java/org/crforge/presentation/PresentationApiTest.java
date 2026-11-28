@@ -313,6 +313,36 @@ class PresentationApiTest {
   /** Those signatures are held for crforge-render, whose tests and tools construct frames. */
   @Test
   @DisplayName(
+      "the constructors from before warping tell it false; the canonical one holds it beside the"
+          + " maker")
+  void warping() {
+    EntityFrame rider = withCarrier(entity(1), 7);
+    EntityFrame parameters =
+        withParameters(rider, List.of(new AnimationParameterFrame("PropState", 2)));
+    MakerFrame witch = new MakerFrame(9, "Witch", MakerKind.SPAWN, 2, 4);
+    EntityFrame made = withMaker(parameters, witch);
+    for (EntityFrame old :
+        List.of(
+            entity(1),
+            withLevel(entity(1), 11),
+            withAttack(entity(1), AttackFrame.NONE),
+            rider,
+            parameters,
+            made)) {
+      assertThat(old.warping()).isFalse();
+    }
+    EntityFrame flying = withWarping(made, true);
+    assertThat(flying.warping()).isTrue();
+    assertThat(flying.maker()).isEqualTo(witch);
+    assertThat(flying.carrierId()).isEqualTo(7);
+    assertThat(flying.animationParameters()).isEqualTo(parameters.animationParameters());
+    assertThat(withWarping(made, false)).isEqualTo(made);
+    assertThat(flying).isNotEqualTo(made);
+  }
+
+  /** Those signatures are held for crforge-render, whose tests and tools construct frames. */
+  @Test
+  @DisplayName(
       "the constructors from before the carrier tell none; the carrier is the id of the character"
           + " ridden on")
   void carrier() {
@@ -693,6 +723,45 @@ class PresentationApiTest {
         old.isClone(),
         old.level(),
         attack);
+  }
+
+  private static EntityFrame withWarping(EntityFrame old, boolean warping) {
+    return new EntityFrame(
+        old.id(),
+        old.kind(),
+        old.side(),
+        old.name(),
+        old.x(),
+        old.y(),
+        old.radius(),
+        old.hitPoints(),
+        old.maxHitPoints(),
+        old.shield(),
+        old.maxShield(),
+        old.air(),
+        old.king(),
+        old.state(),
+        old.deploying(),
+        old.hidden(),
+        old.hasTarget(),
+        old.targetX(),
+        old.targetY(),
+        old.headingX(),
+        old.headingY(),
+        old.aimX(),
+        old.aimY(),
+        old.height(),
+        old.statuses(),
+        old.isClone(),
+        old.level(),
+        old.attack(),
+        old.chargeProgress(),
+        old.charging(),
+        old.forcedAnimation(),
+        old.carrierId(),
+        old.animationParameters(),
+        old.maker(),
+        warping);
   }
 
   private static EntityFrame withMaker(EntityFrame old, MakerFrame maker) {

@@ -43,8 +43,10 @@
  * parameters the battle set on an entity ({@link
  * org.crforge.presentation.EntityFrame#animationParameters}), and the hit passes area effects ran
  * ({@link org.crforge.presentation.TickFrame#areaHitPasses}), and what made a character outside a
- * card play and its place in its batch ({@link org.crforge.presentation.EntityFrame#maker}), each
- * as the battle holds it; how a view shows them is the plugin's.
+ * card play and its place in its batch ({@link org.crforge.presentation.EntityFrame#maker}), and
+ * whether a character's WARP tag is set as a warp flies it ({@link
+ * org.crforge.presentation.EntityFrame#warping}), each as the battle holds it; how a view shows
+ * them is the plugin's.
  *
  * <h2>Tick-driven</h2>
  *

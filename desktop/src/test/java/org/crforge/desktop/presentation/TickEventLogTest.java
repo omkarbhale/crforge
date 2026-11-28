@@ -34,6 +34,7 @@ import org.crforge.presentation.DeathFrame;
 import org.crforge.presentation.EntityFrame;
 import org.crforge.presentation.EntityState;
 import org.crforge.presentation.ForcedAnimationFrame;
+import org.crforge.presentation.MakerFrame;
 import org.crforge.presentation.PresentContext;
 import org.crforge.presentation.PresentationPlugin;
 import org.crforge.presentation.StatusFrame;
@@ -500,7 +501,10 @@ class TickEventLogTest {
                     e.chargeProgress(),
                     e.charging(),
                     ForcedAnimationFrame.NONE,
-                    e.carrierId()))
+                    e.carrierId(),
+                    List.of(),
+                    MakerFrame.NONE,
+                    e.warping()))
         .toList();
   }
 

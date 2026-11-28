@@ -240,7 +240,8 @@ public final class BattleAdapter {
         charge(entity),
         character == null || character.getParent() == null
             ? EntityView.NO_CARRIER
-            : character.getParent().getId());
+            : character.getParent().getId(),
+        character != null && (view.getFlags() & view.getFlagBits().warp()) != 0);
   }
 
   /** A character's attack timing, read from its targeting component and columns. */

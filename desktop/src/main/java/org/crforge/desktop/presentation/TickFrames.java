@@ -345,7 +345,8 @@ final class TickFrames {
         forced,
         view.carrierId() == EntityView.NO_CARRIER ? EntityFrame.NO_CARRIER : view.carrierId(),
         animation,
-        maker);
+        maker,
+        view.warping());
   }
 
   /**
