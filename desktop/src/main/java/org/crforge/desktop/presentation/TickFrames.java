@@ -20,6 +20,7 @@ import org.crforge.desktop.battle.UnitStatus;
 import org.crforge.presentation.AbilityFrame;
 import org.crforge.presentation.AbilityState;
 import org.crforge.presentation.AnimationParameterFrame;
+import org.crforge.presentation.AreaHitPassFrame;
 import org.crforge.presentation.AttackFrame;
 import org.crforge.presentation.CardFrame;
 import org.crforge.presentation.CardPlayFrame;
@@ -134,6 +135,35 @@ final class TickFrames {
       List<DashFrame> dashes,
       Map<Integer, ForcedAnimationFrame> forced,
       Map<Integer, Map<String, Integer>> parameters) {
+    return of(frame, deaths, strikes, plays, areas, dashes, forced, parameters, List.of());
+  }
+
+  /**
+   * A plugin's frame with the tick's events, each side's deploy area, the forced animations, the
+   * animation parameters and the area hit passes.
+   *
+   * @param deaths what died in the tick just run; none on a battle's first frame
+   * @param strikes the attacks' hits that landed in it; none on a battle's first frame
+   * @param plays the card plays that ran in it and put their card down; none on a battle's first
+   *     frame
+   * @param areas each side's deploy area by side; a side with none is told {@link DeployArea#NONE}
+   * @param dashes the dash moments of the tick just run; none on a battle's first frame
+   * @param forced the forced animation each entity shows, by id; an entity absent shows none
+   * @param parameters the animation parameters each entity holds, by id, each by name in the order
+   *     first set; an entity absent holds none
+   * @param areaHitPasses the area effects' hit passes of the tick just run; none on a battle's
+   *     first frame
+   */
+  static TickFrame of(
+      BattleFrame frame,
+      List<DeathFrame> deaths,
+      List<StrikeFrame> strikes,
+      List<CardPlayFrame> plays,
+      List<DeployArea> areas,
+      List<DashFrame> dashes,
+      Map<Integer, ForcedAnimationFrame> forced,
+      Map<Integer, Map<String, Integer>> parameters,
+      List<AreaHitPassFrame> areaHitPasses) {
     List<EntityFrame> entities = new ArrayList<>(frame.entities().size());
     for (EntityView view : frame.entities()) {
       entities.add(
@@ -164,7 +194,8 @@ final class TickFrames {
         deaths,
         strikes,
         plays,
-        dashes);
+        dashes,
+        areaHitPasses);
   }
 
   private static SideFrame side(SideView view, DeployArea area) {

@@ -191,7 +191,8 @@ public final class PresentationHost {
             session.match() == null ? List.of() : areas.sides(),
             events.drainDashes(),
             events.forcedAnimations(frame.tick(), present),
-            events.animationParameters(present)));
+            events.animationParameters(present),
+            events.drainAreaHitPasses()));
   }
 
   /** Lets go of the battle followed: no more ticks, and its log stops collecting. */

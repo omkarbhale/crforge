@@ -41,7 +41,8 @@
  * an entity ({@link org.crforge.presentation.EntityFrame#forcedAnimation}), and the character a
  * rider is attached to ({@link org.crforge.presentation.EntityFrame#carrierId}) and the animation
  * parameters the battle set on an entity ({@link
- * org.crforge.presentation.EntityFrame#animationParameters}), each as the battle holds it; how a
+ * org.crforge.presentation.EntityFrame#animationParameters}), and the hit passes area effects ran
+ * ({@link org.crforge.presentation.TickFrame#areaHitPasses}), each as the battle holds it; how a
  * view shows them is the plugin's.
  *
  * <h2>Tick-driven</h2>
