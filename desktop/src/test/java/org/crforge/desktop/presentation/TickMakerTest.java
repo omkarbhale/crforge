@@ -55,7 +55,8 @@ class TickMakerTest {
    * A making the battle told its observers. The maker is kept, not its id: a carrier makes its
    * riders in a card play before it has one.
    */
-  private record Made(int child, BattleEntity maker, String kind, int index, int count) {}
+  private record Made(
+      int child, BattleEntity maker, String kind, String row, int index, int count) {}
 
   /** What the battle itself told its observers, to hold the frames to. */
   private static final class Heard implements WorldObserver {
@@ -70,9 +71,10 @@ class TickMakerTest {
         BattleEntity maker,
         CharacterEntity child,
         org.crforge.core.battle.unit.MakerKind kind,
+        String row,
         int index,
         int count) {
-      made.add(new Made(child.getId(), maker, kind.name(), index, count));
+      made.add(new Made(child.getId(), maker, kind.name(), row, index, count));
     }
 
     @Override
@@ -202,6 +204,7 @@ class TickMakerTest {
           assertThat(maker.id()).isEqualTo(made.maker().getId());
           assertThat(maker.index()).isEqualTo(made.index());
           assertThat(maker.count()).isEqualTo(made.count());
+          assertThat(maker.row()).as(entity.name()).isEqualTo(made.row());
           assertThat(maker.index()).isBetween(0, maker.count() - 1);
         }
       }
@@ -229,6 +232,7 @@ class TickMakerTest {
       MakerFrame maker = skeletons.get(i).maker();
       assertThat(maker.id()).isEqualTo(witch.id());
       assertThat(maker.name()).isEqualTo("Witch");
+      assertThat(maker.row()).as("a spawner's firing runs no row of its own").isEmpty();
       assertThat(maker.count()).isEqualTo(count);
       assertThat(maker.index()).as("made in order, a batch at a time").isEqualTo(i % count);
     }
@@ -295,6 +299,31 @@ class TickMakerTest {
     assertThat(area.kind()).isEqualTo(org.crforge.presentation.EntityKind.AREA_EFFECT);
     assertThat(first.name()).isEqualTo(area.name());
     assertThat(skeletons).allMatch(e -> e.maker().id() == area.id() && e.maker().count() == 1);
+    assertThat(skeletons)
+        .as("each tells the spawn row its area ran")
+        .allMatch(e -> e.maker().row().matches("Graveyard_rework_Spawn_Skeleton_\\d+"));
+  }
+
+  @Test
+  @DisplayName(
+      "a Goblin Curse's goblins tell the cursed Skeleton that died as their maker and the curse's"
+          + " buff row as the row its death spawn ran")
+  void goblinCurseDeathSpawn() {
+    Played played =
+        new Played()
+            .play(20, "Skeletons", 1, 14500, 23000)
+            .play(24, "GoblinCurse", 0, 14500, 23000)
+            .run(220);
+    played.holdsTheBattle();
+    List<EntityFrame> goblins = played.madeBy(MakerKind.BUFF_DEATH_SPAWN);
+    assertThat(goblins).isNotEmpty();
+    for (EntityFrame goblin : goblins) {
+      MakerFrame maker = goblin.maker();
+      assertThat(maker.name()).isEqualTo("Skeleton");
+      assertThat(maker.row()).startsWith("GoblinCurse");
+      assertThat(maker.count()).isEqualTo(1);
+      assertThat(goblin.side()).as("the curse's side").isEqualTo(0);
+    }
   }
 
   @Test

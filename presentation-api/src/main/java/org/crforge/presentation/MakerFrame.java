@@ -25,8 +25,15 @@ package org.crforge.presentation;
  * @param index the character's index in its batch, from 0, in the order the batch was made: its
  *     place on a spawner's ring or in an impact's formation; 0 for {@link #NONE}
  * @param count how many characters its batch makes; 0 for {@link #NONE}
+ * @param row the game-table row the making ran, beyond the maker's own row: for {@link
+ *     MakerKind#ACTION}, the action row the maker ran, a spawn row ({@code ActionSpawn}, {@code
+ *     ActionSpawnToLocation}) or a guard spawn row, by its name in the actions table; for {@link
+ *     MakerKind#BUFF_SPAWN} and {@link MakerKind#BUFF_DEATH_SPAWN}, the buff's row name (the maker
+ *     is the buff's carrier). Empty for any other kind, for an {@link MakerKind#ACTION} making
+ *     whose run the battle core does not hand its row to the spawn (a Goblin Hut's life state, a
+ *     summon on an area effect), for {@link #NONE} and for a frame built without it
  */
-public record MakerFrame(int id, String name, MakerKind kind, int index, int count) {
+public record MakerFrame(int id, String name, MakerKind kind, int index, int count, String row) {
 
   /** The maker id of {@link #NONE}. No entity of a battle has this id. */
   public static final int NO_MAKER = -1;
@@ -35,10 +42,19 @@ public record MakerFrame(int id, String name, MakerKind kind, int index, int cou
    * No maker told: a card play's unit, a placement, a tower, an entity that is not a character, a
    * character made before the plugin followed the battle, and a frame built without one.
    */
-  public static final MakerFrame NONE = new MakerFrame(NO_MAKER, "", MakerKind.NONE, 0, 0);
+  public static final MakerFrame NONE = new MakerFrame(NO_MAKER, "", MakerKind.NONE, 0, 0, "");
 
   public MakerFrame {
     java.util.Objects.requireNonNull(name, "name; empty stands for none");
     java.util.Objects.requireNonNull(kind, "kind; MakerKind.NONE stands for none");
+    java.util.Objects.requireNonNull(row, "row; empty stands for none");
+  }
+
+  /**
+   * A maker with no row told (empty). Kept on purpose: crforge-render builds against this module
+   * live, and its tests construct makers with this signature, so removing it breaks them.
+   */
+  public MakerFrame(int id, String name, MakerKind kind, int index, int count) {
+    this(id, name, kind, index, count, "");
   }
 }

@@ -177,10 +177,10 @@ final class TickEventLog implements WorldObserver {
    * its riders in a card play before the holder gives the carrier its id.
    */
   private record Made(
-      int tick, BattleEntity maker, String name, MakerKind kind, int index, int count) {
+      int tick, BattleEntity maker, String name, MakerKind kind, int index, int count, String row) {
 
     MakerFrame frame() {
-      return new MakerFrame(maker.getId(), name, kind, index, count);
+      return new MakerFrame(maker.getId(), name, kind, index, count, row);
     }
   }
 
@@ -272,6 +272,7 @@ final class TickEventLog implements WorldObserver {
     }
   }
 
+  /** A making told without its row: held with none. */
   @Override
   public void characterMade(
       int tick,
@@ -280,9 +281,21 @@ final class TickEventLog implements WorldObserver {
       org.crforge.core.battle.unit.MakerKind kind,
       int index,
       int count) {
+    characterMade(tick, maker, child, kind, "", index, count);
+  }
+
+  @Override
+  public void characterMade(
+      int tick,
+      BattleEntity maker,
+      CharacterEntity child,
+      org.crforge.core.battle.unit.MakerKind kind,
+      String row,
+      int index,
+      int count) {
     if (!stopped) {
       makers.put(
-          child.getId(), new Made(tick, maker, rowName(maker), makerKind(kind), index, count));
+          child.getId(), new Made(tick, maker, rowName(maker), makerKind(kind), index, count, row));
     }
   }
 
