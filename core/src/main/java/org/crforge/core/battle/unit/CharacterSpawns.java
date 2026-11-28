@@ -290,7 +290,7 @@ public final class CharacterSpawns {
     // With SpawnerAliveRequired the spawner's id is filed beside the child, which the fold reads.
     world.getHolder().addRegistered(spawned, buff.spawnerAliveRequired() ? spawner.getId() : 0);
     world.getEvents().characterSpawned(spawner, spawned, x, y);
-    world.getEvents().characterMade(spawner, spawned, MakerKind.BUFF_SPAWN, 0, 1);
+    world.getEvents().characterMade(spawner, spawned, MakerKind.BUFF_SPAWN, buff.name(), 0, 1);
   }
 
   /**
@@ -578,7 +578,8 @@ public final class CharacterSpawns {
         world.getEvents().characterSpawned(dying, spawned, x, y);
         world
             .getEvents()
-            .characterMade(dying, spawned, MakerKind.BUFF_DEATH_SPAWN, i, buff.deathSpawnCount());
+            .characterMade(
+                dying, spawned, MakerKind.BUFF_DEATH_SPAWN, buff.name(), i, buff.deathSpawnCount());
         made.add(spawned);
       }
       world.getEvents().buffDeathSpawn(dying, instance, made);
@@ -871,7 +872,7 @@ public final class CharacterSpawns {
     guard.faceToward(x, y);
     guard.deployAfterRegistration();
     world.getEvents().guardStarted(areaEffect, action.name(), phase, guard, x, behind, gx, gy);
-    world.getEvents().characterMade(areaEffect, guard, MakerKind.ACTION, 0, 1);
+    world.getEvents().characterMade(areaEffect, guard, MakerKind.ACTION, action.name(), 0, 1);
   }
 
   /** The blocked cell value a warp's landing avoids: not placeable, and no lane. */
@@ -1090,6 +1091,19 @@ public final class CharacterSpawns {
    * @return the children, in the order they were made
    */
   public List<SpawnHost> spawnCharacters(SpawnHost source, SpawnArguments arguments) {
+    return spawnCharacters(source, arguments, "");
+  }
+
+  /**
+   * The spawner, as {@link #spawnCharacters(SpawnHost, SpawnArguments)}, told the spawn row it
+   * runs, which the observers hear with each child's making and which changes nothing it computes.
+   *
+   * @param source the object the children are spawned from
+   * @param arguments the block the row's perform works out
+   * @param row the spawn row's name, empty for none told
+   * @return the children, in the order they were made
+   */
+  public List<SpawnHost> spawnCharacters(SpawnHost source, SpawnArguments arguments, String row) {
     UnitData data = arguments.configuration();
     refuseUnestablished(source, arguments, data);
     // A character source's own row: its angle shift turns a ring, with the angle it faces, and its
@@ -1171,7 +1185,7 @@ public final class CharacterSpawns {
       world.getEvents().characterSpawned(source, child, x, y);
       world
           .getEvents()
-          .characterMade((BattleEntity) source, child, MakerKind.ACTION, i, arguments.count());
+          .characterMade((BattleEntity) source, child, MakerKind.ACTION, row, i, arguments.count());
       if (arguments.action() != null) {
         child
             .actionHolder()

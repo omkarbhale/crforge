@@ -1302,8 +1302,24 @@ public final class WorldEvents {
    */
   void characterMade(
       BattleEntity maker, CharacterEntity child, MakerKind kind, int index, int count) {
+    characterMade(maker, child, kind, "", index, count);
+  }
+
+  /**
+   * Tells every observer that a character was made outside a card play, with the row the making ran
+   * beyond the maker's own.
+   *
+   * @param maker what made it
+   * @param child the character, with its id
+   * @param kind how it was made
+   * @param row the row the making ran (an action's or a buff's), empty for none
+   * @param index its index in its batch
+   * @param count how many characters its batch makes
+   */
+  void characterMade(
+      BattleEntity maker, CharacterEntity child, MakerKind kind, String row, int index, int count) {
     for (WorldObserver observer : observers) {
-      observer.characterMade(tick(), maker, child, kind, index, count);
+      observer.characterMade(tick(), maker, child, kind, row, index, count);
     }
   }
 

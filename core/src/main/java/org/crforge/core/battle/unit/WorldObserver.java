@@ -537,6 +537,34 @@ public interface WorldObserver {
       int tick, BattleEntity maker, CharacterEntity child, MakerKind kind, int index, int count) {}
 
   /**
+   * A character was made outside a card play, with the row the making ran beyond the maker's own:
+   * as {@link #characterMade(int, BattleEntity, CharacterEntity, MakerKind, int, int)}, which this
+   * calls by default, so an observer that overrides only that one still hears every making.
+   *
+   * @param tick the battle tick
+   * @param maker what made it
+   * @param child the character, with its id
+   * @param kind how it was made
+   * @param row the row the making ran: for {@link MakerKind#ACTION}, the spawn row (an {@code
+   *     ActionSpawn}) or guard spawn row the object ran; for {@link MakerKind#BUFF_SPAWN} and
+   *     {@link MakerKind#BUFF_DEATH_SPAWN}, the buff's row. Empty for any other making, and for an
+   *     {@link MakerKind#ACTION} making whose run does not hand its row to the spawn (a Goblin
+   *     Hut's life state, a summon on an area effect)
+   * @param index its index in its batch, from 0, in the order the batch was made
+   * @param count how many characters its batch makes
+   */
+  default void characterMade(
+      int tick,
+      BattleEntity maker,
+      CharacterEntity child,
+      MakerKind kind,
+      String row,
+      int index,
+      int count) {
+    characterMade(tick, maker, child, kind, index, count);
+  }
+
+  /**
    * A run started or stopped listening for destroyed objects.
    *
    * @param tick the tick it happened on

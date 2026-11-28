@@ -2271,6 +2271,11 @@ public abstract class WorldEntity extends BattleEntity implements ActionOwner, S
   }
 
   @Override
+  public List<SpawnHost> spawnCharacters(SpawnArguments arguments, String row) {
+    return world.getSpawns().spawnCharacters(this, arguments, row);
+  }
+
+  @Override
   public void handOverChampion(SpawnHost child) {
     world.handOverChampion(this, child);
   }

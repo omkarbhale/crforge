@@ -310,6 +310,24 @@ class PresentationApiTest {
         .isInstanceOf(NullPointerException.class);
   }
 
+  /** That signature is held for crforge-render, whose tests construct makers. */
+  @Test
+  @DisplayName(
+      "the maker constructor from before the row tells none; the row is never null and is part of"
+          + " the maker")
+  void makerRow() {
+    MakerFrame old = new MakerFrame(9, "Witch", MakerKind.SPAWN, 2, 4);
+    assertThat(old.row()).isEmpty();
+    assertThat(old).isEqualTo(new MakerFrame(9, "Witch", MakerKind.SPAWN, 2, 4, ""));
+    assertThat(MakerFrame.NONE.row()).isEmpty();
+    MakerFrame curse =
+        new MakerFrame(5, "Skeleton", MakerKind.BUFF_DEATH_SPAWN, 0, 1, "GoblinCurse");
+    assertThat(curse.row()).isEqualTo("GoblinCurse");
+    assertThat(curse).isNotEqualTo(new MakerFrame(5, "Skeleton", MakerKind.BUFF_DEATH_SPAWN, 0, 1));
+    assertThatThrownBy(() -> new MakerFrame(9, "Witch", MakerKind.ACTION, 0, 1, null))
+        .isInstanceOf(NullPointerException.class);
+  }
+
   /** Those signatures are held for crforge-render, whose tests and tools construct frames. */
   @Test
   @DisplayName(
