@@ -79,6 +79,12 @@ import java.util.Objects;
  *     count in the batch made with it, held for the character's life; {@link MakerFrame#NONE} for a
  *     card play's unit, anything else the battle did not make so, a character made before the
  *     plugin followed the battle, and a frame built without one
+ * @param warping whether the battle's WARP tag bit is set on a character after the tick. Each step
+ *     of a warp's flight (the battle's run of an {@code ActionWarp} row, such as the hero Mega
+ *     Minion's flight to its mark and back) that moves the character raises it in the step's
+ *     pending tags, which the next step's start folds in, so it trails the flight by a tick: it
+ *     shows from the tick after the flight's first move through the tick the character lands, and
+ *     is gone the tick after. False for anything else and for a frame built without it
  */
 public record EntityFrame(
     int id,
@@ -114,7 +120,8 @@ public record EntityFrame(
     ForcedAnimationFrame forcedAnimation,
     int carrierId,
     List<AnimationParameterFrame> animationParameters,
-    MakerFrame maker) {
+    MakerFrame maker,
+    boolean warping) {
 
   /**
    * The carrier id of an entity that rides on nothing, and of a frame built without one. No entity
@@ -146,6 +153,84 @@ public record EntityFrame(
             Objects.requireNonNull(
                 animationParameters, "animationParameters; an empty list stands for none"));
     Objects.requireNonNull(maker, "maker; MakerFrame.NONE stands for none");
+  }
+
+  /**
+   * A frame of an entity not warping. Kept on purpose: crforge-render builds against this module
+   * live, and its tests and harness tools construct frames with this signature, so removing it
+   * breaks them.
+   */
+  public EntityFrame(
+      int id,
+      EntityKind kind,
+      int side,
+      String name,
+      int x,
+      int y,
+      int radius,
+      int hitPoints,
+      int maxHitPoints,
+      int shield,
+      int maxShield,
+      boolean air,
+      boolean king,
+      EntityState state,
+      boolean deploying,
+      boolean hidden,
+      boolean hasTarget,
+      int targetX,
+      int targetY,
+      int headingX,
+      int headingY,
+      int aimX,
+      int aimY,
+      int height,
+      List<StatusFrame> statuses,
+      boolean isClone,
+      int level,
+      AttackFrame attack,
+      int chargeProgress,
+      boolean charging,
+      ForcedAnimationFrame forcedAnimation,
+      int carrierId,
+      List<AnimationParameterFrame> animationParameters,
+      MakerFrame maker) {
+    this(
+        id,
+        kind,
+        side,
+        name,
+        x,
+        y,
+        radius,
+        hitPoints,
+        maxHitPoints,
+        shield,
+        maxShield,
+        air,
+        king,
+        state,
+        deploying,
+        hidden,
+        hasTarget,
+        targetX,
+        targetY,
+        headingX,
+        headingY,
+        aimX,
+        aimY,
+        height,
+        statuses,
+        isClone,
+        level,
+        attack,
+        chargeProgress,
+        charging,
+        forcedAnimation,
+        carrierId,
+        animationParameters,
+        maker,
+        false);
   }
 
   /**
@@ -221,7 +306,8 @@ public record EntityFrame(
         forcedAnimation,
         carrierId,
         animationParameters,
-        MakerFrame.NONE);
+        MakerFrame.NONE,
+        false);
   }
 
   /**
