@@ -193,7 +193,7 @@ public final class PresentationHost {
             events.forcedAnimations(frame.tick(), present),
             events.animationParameters(present),
             events.drainAreaHitPasses(),
-            events.makers(present)));
+            events.makers(frame.tick(), present)));
   }
 
   /** Lets go of the battle followed: no more ticks, and its log stops collecting. */

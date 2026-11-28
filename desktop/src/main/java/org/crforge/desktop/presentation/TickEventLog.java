@@ -143,11 +143,14 @@ final class TickEventLog implements WorldObserver {
   /**
    * What made each character of the frame, by id, held for its life: a character that stood in an
    * earlier frame and is absent from this one has left, and is let go. One not yet shown is kept
-   * for the frame that first shows it, as a child the holder admits at a later cleanup is.
+   * for the frame that first shows it, as a child the holder admits at a later cleanup is; one
+   * still unshown a few ticks after its making never joined the battle, and is let go.
    *
+   * @param tick the tick of the frame they are told in
    * @param present the ids of the entities in the frame they are told in
    */
-  Map<Integer, MakerFrame> makers(Set<Integer> present) {
+  Map<Integer, MakerFrame> makers(int tick, Set<Integer> present) {
+    makers.entrySet().removeIf(e -> !makersShown.contains(e.getKey()) && tick > e.getValue().tick() + 3);
     makersShown.removeIf(
         id -> {
           if (present.contains(id)) {
@@ -171,7 +174,8 @@ final class TickEventLog implements WorldObserver {
    * A making as the battle told it. The maker's id is read as the frame is built: a carrier makes
    * its riders in a card play before the holder gives the carrier its id.
    */
-  private record Made(BattleEntity maker, String name, MakerKind kind, int index, int count) {
+  private record Made(
+      int tick, BattleEntity maker, String name, MakerKind kind, int index, int count) {
 
     MakerFrame frame() {
       return new MakerFrame(maker.getId(), name, kind, index, count);
@@ -275,7 +279,7 @@ final class TickEventLog implements WorldObserver {
       int index,
       int count) {
     if (!stopped) {
-      makers.put(child.getId(), new Made(maker, rowName(maker), makerKind(kind), index, count));
+      makers.put(child.getId(), new Made(tick, maker, rowName(maker), makerKind(kind), index, count));
     }
   }
 

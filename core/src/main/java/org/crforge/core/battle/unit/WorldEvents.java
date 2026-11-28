@@ -1292,10 +1292,6 @@ public final class WorldEvents {
   }
 
   /**
-   * A spawn created a child and registered it, inside the pass that ran the spawn: its registration
-   * visit is done and its first-tick immunity set.
-   */
-  /**
    * Tells every observer that a character was made outside a card play.
    *
    * @param maker what made it
@@ -1311,6 +1307,10 @@ public final class WorldEvents {
     }
   }
 
+  /**
+   * A spawn created a child and registered it, inside the pass that ran the spawn: its registration
+   * visit is done and its first-tick immunity set.
+   */
   void characterSpawned(SpawnHost source, CharacterEntity child, int createdX, int createdY) {
     for (WorldObserver observer : observers) {
       observer.characterSpawned(tick(), source, child, createdX, createdY);

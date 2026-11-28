@@ -122,7 +122,7 @@ class TickMakerTest {
                     log.forcedAnimations(frame.tick(), present),
                     log.animationParameters(present),
                     log.drainAreaHitPasses(),
-                    log.makers(present)));
+                    log.makers(frame.tick(), present)));
           });
     }
 
@@ -307,6 +307,25 @@ class TickMakerTest {
     MakerFrame maker = morphed.get(0).maker();
     assertThat(played.playUnits()).contains(maker.id());
     assertThat(maker.count()).isEqualTo(1);
+  }
+
+  @Test
+  @DisplayName("a making never shown is let go a few ticks on; a shown one is held until it leaves")
+  void unshownMakingLetGo() {
+    Played played = new Played().play(1, "Witch", 0, 9000, 6000).run(200);
+    TickEventLog log = new TickEventLog();
+    CharacterEntity unshown = played.battle.getWorld().getAliveEntities().stream()
+        .filter(CharacterEntity.class::isInstance).map(CharacterEntity.class::cast).findFirst().orElseThrow();
+    int shownId = unshown.getId();
+    log.characterMade(
+        10, unshown, unshown, org.crforge.core.battle.unit.MakerKind.SPAWN, 0, 1);
+    assertThat(log.makers(11, Set.of(shownId))).containsKey(shownId);
+    assertThat(log.makers(50, Set.of(shownId))).containsKey(shownId);
+    assertThat(log.makers(51, Set.of())).isEmpty();
+    log.characterMade(
+        20, unshown, unshown, org.crforge.core.battle.unit.MakerKind.SPAWN, 0, 1);
+    assertThat(log.makers(23, Set.of())).containsKey(shownId);
+    assertThat(log.makers(24, Set.of())).isEmpty();
   }
 
   @Test
