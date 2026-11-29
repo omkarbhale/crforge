@@ -91,8 +91,8 @@ public record BattleFrame(
    *     it
    * @param evolutionCount the king's count for an evolution slot's card, 0 for any other: its plays
    *     since its last evolved or hero play, up to its need
-   * @param evolutionNeed the count its evolved row asks for, 0 for a card that does not evolve: one
-   *     outside an evolution slot, also in a hero slot, or without an evolved row
+   * @param evolutionNeed the count its evolved row asks for, 0 for a card outside an evolution slot
+   *     or without an evolved row; told for an evolution slot's card also in the hero slot
    * @param evolved whether its next play is evolved
    * @param hero whether its next play is its hero form: its card item carries the hero field
    */
