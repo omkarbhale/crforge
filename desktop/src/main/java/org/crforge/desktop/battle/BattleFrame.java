@@ -94,6 +94,7 @@ public record BattleFrame(
    * @param evolutionNeed the count its evolved row asks for, 0 for a card that does not evolve: one
    *     outside an evolution slot, also in a hero slot, or without an evolved row
    * @param evolved whether its next play is evolved
+   * @param hero whether its next play is its hero form: its card item carries the hero field
    */
   public record CardView(
       String name,
@@ -103,7 +104,31 @@ public record BattleFrame(
       String unavailableReason,
       int evolutionCount,
       int evolutionNeed,
-      boolean evolved) {}
+      boolean evolved,
+      boolean hero) {
+
+    /** A card whose next play is not its hero form. */
+    public CardView(
+        String name,
+        int cost,
+        int level,
+        boolean pending,
+        String unavailableReason,
+        int evolutionCount,
+        int evolutionNeed,
+        boolean evolved) {
+      this(
+          name,
+          cost,
+          level,
+          pending,
+          unavailableReason,
+          evolutionCount,
+          evolutionNeed,
+          evolved,
+          false);
+    }
+  }
 
   /**
    * One champion slot of a king: the champion or hero it follows and its ability's button.
