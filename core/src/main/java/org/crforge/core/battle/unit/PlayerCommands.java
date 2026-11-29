@@ -12,6 +12,7 @@ import static org.crforge.core.util.ValidationUtils.checkState;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
+import org.crforge.core.battle.BattleEntity;
 import org.crforge.core.battle.data.BattleRecords;
 import org.crforge.core.battle.deploy.DeployCard;
 import org.crforge.core.battle.deploy.MapCheck;
@@ -355,12 +356,16 @@ public final class PlayerCommands {
   }
 
   /**
-   * Gives an ability command naming a unit a play of the side made, as its player taps the
-   * champion's button now. Given, it runs {@link Standard1v1Battle#PLAY_DELAY_TICKS} ticks after
-   * its stamp, and promises the ability's cost until then; refused, nothing changes.
+   * Gives an ability command naming a unit of the side, as its player taps the champion's button
+   * now. Given, it runs {@link Standard1v1Battle#PLAY_DELAY_TICKS} ticks after its stamp, and
+   * promises the ability's cost until then; refused, nothing changes. A unit a play of the side
+   * made is named by its name, as before; a champion the play did not make itself (the hero
+   * barbarian the hero Barbarian Barrel's roll lets out) is named by its game object id, as the
+   * player's client and a replay name every unit.
    *
    * @param side the commanding side
-   * @param unit the name of the unit it names, made by a play of the side that has run
+   * @param unit the name of the unit it names: made by a play of the side that has run, or a live
+   *     character of the side that one of its king's champion slots follows
    * @param name the command's name, new to this battle
    * @return what the giving came to
    */
@@ -370,7 +375,11 @@ public final class PlayerCommands {
     if (!tried.given()) {
       return tried;
     }
-    battle.useAbility(tried.runTick(), side, unit, name);
+    if (playedUnit(side, unit) != null) {
+      battle.useAbility(tried.runTick(), side, unit, name);
+    } else {
+      battle.useAbility(tried.runTick(), side, namedUnit(side, unit).getId(), name);
+    }
     given.add(
         new Given(
             side,
@@ -389,7 +398,7 @@ public final class PlayerCommands {
    * now would, and nothing changes: nothing is queued or promised.
    *
    * @param side the commanding side
-   * @param unit the name of the unit it would name, made by a play of the side that has run
+   * @param unit the name of the unit it would name, as {@link #useAbility} takes it
    * @return what a giving now would come to
    */
   public Giving tryAbility(int side, String unit) {
@@ -399,12 +408,15 @@ public final class PlayerCommands {
   /**
    * The unit an ability command for one of a side's champion slots names now, as the player's
    * button for the slot names it: the unit of the play the slot follows (its deploy count) whose
-   * row names the champion's ability, not a clone, found among the side's plays that have run.
+   * row names the champion's ability, not a clone, found among the side's plays that have run;
+   * else, for a champion the play did not make itself (the hero barbarian the hero Barbarian
+   * Barrel's roll lets out, carrying the play's deploy count), the first live character the slot
+   * follows, in the live list's order, as the battle's ability command finds a copy.
    *
    * @param side the commanding side
    * @param slot the champion slot, 0 for the king's first, 1 for its second
-   * @return the unit, or null when the slot follows no play, or no play of the side that has run
-   *     made such a unit (a champion an action spawned, which the player's commands cannot name)
+   * @return the unit, or null when the slot follows no play, or neither a play of the side that has
+   *     run made such a unit nor a live character the slot follows stands
    */
   public CharacterEntity championUnit(int side, int slot) {
     ChampionController controller = battle.getWorld().kingTower(side).championSlot(slot + 1);
@@ -428,6 +440,11 @@ public final class PlayerCommands {
         }
       }
     }
+    for (BattleEntity entity : battle.getWorld().getHolder().entities()) {
+      if (entity instanceof CharacterEntity unit && controller.follows(unit)) {
+        return unit;
+      }
+    }
     return null;
   }
 
@@ -435,7 +452,7 @@ public final class PlayerCommands {
   private Giving tryAbility(int side, String unit, String name) {
     int givenTick = stamp(battle.getBattle().getTick());
     int runTick = givenTick + Standard1v1Battle.PLAY_DELAY_TICKS;
-    CharacterEntity named = playedUnit(side, unit);
+    CharacterEntity named = namedUnit(side, unit);
     if (named == null) {
       return new Giving(Refusal.NO_CHAMPION, AbilityCommand.NO_CHAMPION, givenTick, runTick, 0);
     }
@@ -683,6 +700,32 @@ public final class PlayerCommands {
       for (CharacterEntity made : play.units()) {
         if (made.name().equals(unit) && made.side() == side) {
           return made;
+        }
+      }
+    }
+    return null;
+  }
+
+  /**
+   * The unit an ability command names: the unit a play of the side made under the name, else a live
+   * character of the side under the name that one of its king's champion slots follows; null for
+   * none.
+   */
+  private CharacterEntity namedUnit(int side, String unit) {
+    CharacterEntity played = playedUnit(side, unit);
+    if (played != null) {
+      return played;
+    }
+    TowerEntity king = battle.getWorld().kingTower(side);
+    for (BattleEntity entity : battle.getWorld().getHolder().entities()) {
+      if (entity instanceof CharacterEntity live
+          && live.side() == side
+          && live.name().equals(unit)) {
+        for (int n = 1; n <= 2; n++) {
+          ChampionController slot = king.championSlot(n);
+          if (slot != null && slot.follows(live)) {
+            return live;
+          }
         }
       }
     }
