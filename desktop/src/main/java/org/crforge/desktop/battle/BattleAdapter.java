@@ -36,6 +36,7 @@ import org.crforge.core.battle.unit.UnitData;
 import org.crforge.core.battle.unit.WorldEntity;
 import org.crforge.core.pathfinding.GridEntity;
 import org.crforge.core.pathfinding.GridEntityState;
+import org.crforge.core.pathfinding.GridUnitState;
 import org.crforge.core.pathfinding.combat.HitPoints;
 import org.crforge.core.pathfinding.combat.PackedLevel;
 import org.crforge.core.pathfinding.move.MovementState;
@@ -241,7 +242,23 @@ public final class BattleAdapter {
         character == null || character.getParent() == null
             ? EntityView.NO_CARRIER
             : character.getParent().getId(),
-        character != null && (view.getFlags() & view.getFlagBits().warp()) != 0);
+        character != null && (view.getFlags() & view.getFlagBits().warp()) != 0,
+        character == null ? EntityView.Leap.NONE : leap(character));
+  }
+
+  /**
+   * A character's height and dash timers: its live height (its own and its offset together), its
+   * targeting component's wind-up timer, its movement component's dash time and its landing hold,
+   * each as the battle holds it.
+   */
+  private static EntityView.Leap leap(CharacterEntity character) {
+    GridEntity view = character.getView();
+    GridUnitState unit = character.getUnit();
+    return new EntityView.Leap(
+        view.getZTotal(),
+        character.getTargeting().getDashWindupMs(),
+        unit == null || unit.movement() == null ? 0 : unit.movement().getDashTimeMs(),
+        view.getBlockCountdownMs());
   }
 
   /** A character's attack timing, read from its targeting component and columns. */

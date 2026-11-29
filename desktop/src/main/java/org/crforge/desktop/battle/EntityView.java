@@ -71,6 +71,8 @@ import org.crforge.core.pathfinding.GridUnitState;
  *     children), until that character leaves; {@link #NO_CARRIER} otherwise
  * @param warping whether a character's WARP tag bit is set after the step: each step of a warp's
  *     flight that moves it raises it for the next step; false otherwise
+ * @param leap a character's height and dash timers as the battle holds them after the step; {@link
+ *     Leap#NONE} otherwise
  */
 public record EntityView(
     int id,
@@ -115,13 +117,107 @@ public record EntityView(
     Attack attack,
     Charge charge,
     int carrierId,
-    boolean warping) {
+    boolean warping,
+    Leap leap) {
 
   /** The carrier id of an entity attached to nothing. */
   public static final int NO_CARRIER = -1;
 
   public EntityView {
     statuses = List.copyOf(statuses);
+    leap = leap == null ? Leap.NONE : leap;
+  }
+
+  /** A view of an entity on the ground with no dash timers ({@link Leap#NONE}). */
+  public EntityView(
+      int id,
+      Kind kind,
+      int side,
+      String name,
+      int level,
+      int x,
+      int y,
+      int radius,
+      int hitPoints,
+      int maxHitPoints,
+      int shield,
+      int maxShield,
+      boolean air,
+      boolean king,
+      int state,
+      boolean deploying,
+      boolean hidden,
+      int range,
+      int minimumRange,
+      int sightRange,
+      boolean hasTarget,
+      int targetX,
+      int targetY,
+      int headingX,
+      int headingY,
+      int lifeMs,
+      int lifetimeMs,
+      int aimX,
+      int aimY,
+      int radiusY,
+      int bodyRadius,
+      int bodyRadiusY,
+      int height,
+      int speed,
+      GridUnitState grid,
+      ActionMeter meter,
+      List<UnitStatus> statuses,
+      UnitRole role,
+      Bar bar,
+      Attack attack,
+      Charge charge,
+      int carrierId,
+      boolean warping) {
+    this(
+        id,
+        kind,
+        side,
+        name,
+        level,
+        x,
+        y,
+        radius,
+        hitPoints,
+        maxHitPoints,
+        shield,
+        maxShield,
+        air,
+        king,
+        state,
+        deploying,
+        hidden,
+        range,
+        minimumRange,
+        sightRange,
+        hasTarget,
+        targetX,
+        targetY,
+        headingX,
+        headingY,
+        lifeMs,
+        lifetimeMs,
+        aimX,
+        aimY,
+        radiusY,
+        bodyRadius,
+        bodyRadiusY,
+        height,
+        speed,
+        grid,
+        meter,
+        statuses,
+        role,
+        bar,
+        attack,
+        charge,
+        carrierId,
+        warping,
+        Leap.NONE);
   }
 
   /** A view of an entity whose WARP tag bit is not set. */
@@ -334,6 +430,21 @@ public record EntityView(
    *     its movement component is off, else 0 rising toward 10000, complete at 10000 or more
    * @param charging whether its CHARGING tag bit is set
    */
+  /**
+   * A character's height and dash timers, copied after the step.
+   *
+   * @param height its own height and its height offset together, the height the contact passes
+   *     compare: a flyer's flying height, a constant-time dash's arc, a river jump's samples
+   * @param windupMs its targeting component's dash wind-up timer
+   * @param flightTimeLeftMs its movement component's dash time, for a constant-time dash
+   * @param landingHoldMs its landing hold after a dash, for a row with a dash landing time
+   */
+  public record Leap(int height, int windupMs, int flightTimeLeftMs, int landingHoldMs) {
+
+    /** Anything but a character: on the ground, no dash timer. */
+    public static final Leap NONE = new Leap(0, 0, 0, 0);
+  }
+
   public record Charge(int progress, boolean charging) {
 
     /** No charge: anything but a character, or a character with none in progress. */

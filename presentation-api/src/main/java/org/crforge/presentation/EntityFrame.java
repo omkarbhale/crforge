@@ -85,6 +85,18 @@ import java.util.Objects;
  *     pending tags, which the next step's start folds in, so it trails the flight by a tick: it
  *     shows from the tick after the flight's first move through the tick the character lands, and
  *     is gone the tick after. False for anything else and for a frame built without it
+ * @param characterHeight a character's height above the ground as the battle holds it after the
+ *     tick, in game units: its own height and its height offset together, the height the battle's
+ *     contact passes compare. A flyer stands at its row's flying height; a dash with a constant
+ *     time raises its character over the dash to the row's {@code JumpHeight} and back to 0 as it
+ *     lands (the Mega Knight); a jump over the river ({@link EntityState#JUMPING}, the Hog Rider)
+ *     raises it by the jump's samples, folded in at the next step's start, so it trails the jump by
+ *     a tick, as a knock's lift and a run that lifts a ground unit into the air or brings a flyer
+ *     down are. 0 on the ground, for anything but a character (a projectile's height is {@link
+ *     #height}) and for a frame built without it
+ * @param dashTimers a character's dash timers after the tick: its wind-up timer, its flight time
+ *     left and its landing hold, as the battle holds them; {@link DashTimerFrame#NONE} for anything
+ *     but a character and for a frame built without them
  */
 public record EntityFrame(
     int id,
@@ -121,7 +133,9 @@ public record EntityFrame(
     int carrierId,
     List<AnimationParameterFrame> animationParameters,
     MakerFrame maker,
-    boolean warping) {
+    boolean warping,
+    int characterHeight,
+    DashTimerFrame dashTimers) {
 
   /**
    * The carrier id of an entity that rides on nothing, and of a frame built without one. No entity
@@ -153,6 +167,88 @@ public record EntityFrame(
             Objects.requireNonNull(
                 animationParameters, "animationParameters; an empty list stands for none"));
     Objects.requireNonNull(maker, "maker; MakerFrame.NONE stands for none");
+    Objects.requireNonNull(dashTimers, "dashTimers; DashTimerFrame.NONE stands for none");
+  }
+
+  /**
+   * A frame of an entity on the ground ({@code characterHeight} 0) with no dash timers ({@link
+   * DashTimerFrame#NONE}). Kept on purpose: crforge-render builds against this module live, and its
+   * tests and harness tools construct frames with this signature, so removing it breaks them.
+   */
+  public EntityFrame(
+      int id,
+      EntityKind kind,
+      int side,
+      String name,
+      int x,
+      int y,
+      int radius,
+      int hitPoints,
+      int maxHitPoints,
+      int shield,
+      int maxShield,
+      boolean air,
+      boolean king,
+      EntityState state,
+      boolean deploying,
+      boolean hidden,
+      boolean hasTarget,
+      int targetX,
+      int targetY,
+      int headingX,
+      int headingY,
+      int aimX,
+      int aimY,
+      int height,
+      List<StatusFrame> statuses,
+      boolean isClone,
+      int level,
+      AttackFrame attack,
+      int chargeProgress,
+      boolean charging,
+      ForcedAnimationFrame forcedAnimation,
+      int carrierId,
+      List<AnimationParameterFrame> animationParameters,
+      MakerFrame maker,
+      boolean warping) {
+    this(
+        id,
+        kind,
+        side,
+        name,
+        x,
+        y,
+        radius,
+        hitPoints,
+        maxHitPoints,
+        shield,
+        maxShield,
+        air,
+        king,
+        state,
+        deploying,
+        hidden,
+        hasTarget,
+        targetX,
+        targetY,
+        headingX,
+        headingY,
+        aimX,
+        aimY,
+        height,
+        statuses,
+        isClone,
+        level,
+        attack,
+        chargeProgress,
+        charging,
+        forcedAnimation,
+        carrierId,
+        animationParameters,
+        maker,
+        warping,
+        0,
+        DashTimerFrame.NONE);
   }
 
   /**
