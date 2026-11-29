@@ -277,6 +277,62 @@ class BattleBarbLogHeroTest {
 
   @Test
   @DisplayName(
+      "the player's commands name the barbarian the roll lets out for the slot's button, though"
+          + " no play made it, and give its ability: the run passes, pays and casts the reroll")
+  void thePlayersCommandsGiveTheBarbariansAbility() {
+    Standard1v1Battle battle = null;
+    LadderMatch match = null;
+    for (int word = 0; match == null || !inHand(match, "BarbLog"); word++) {
+      battle = new Standard1v1Battle(GameData.tables());
+      match = battle.startLadderMatch(BARREL_DECK, KNIGHTS, word, 0, heroFirst(), new int[8]);
+    }
+    PlayerCommands commands = new PlayerCommands(battle);
+    int cost = GameData.records().matchCard("BarbLog").cost();
+    while (battle.getBattle().getTick() < match.getStartCooldownTicks()
+        || match.side(0).wholeElixir() < cost) {
+      step(battle);
+    }
+    battle.play(battle.getBattle().getTick(), GameData.card("BarbLog"), LEVEL, 0, 3500, 20500, "b");
+    int limit = battle.getBattle().getTick() + 200;
+    while (named(battle, BARBARIAN).isEmpty()) {
+      assertThat(battle.getBattle().getTick()).isLessThan(limit);
+      assertThat(commands.championUnit(0, 0)).as("nothing to name while it rolls").isNull();
+      step(battle);
+    }
+    CharacterEntity barbarian = named(battle, BARBARIAN).get(0);
+    assertThat(battle.getPlays())
+        .flatExtracting(Standard1v1Battle.Play::units)
+        .as("no play made it")
+        .doesNotContain(barbarian);
+    int abilityCost = Shipped.number(ABILITY, "ManaCost");
+    for (int i = 0; i < 40 || match.side(0).wholeElixir() < abilityCost; i++) {
+      step(battle);
+    }
+    assertThat(commands.championUnit(0, 0)).isSameAs(barbarian);
+    assertThat(commands.tryAbility(0, barbarian.name()).given()).isTrue();
+    int elixir = match.side(0).wholeElixir();
+    PlayerCommands.Giving giving = commands.useAbility(0, barbarian.name(), "tap");
+    assertThat(giving.given()).isTrue();
+    assertThat(giving.cost()).isEqualTo(abilityCost);
+    while (battle.getBattle().getTick() <= giving.runTick()) {
+      step(battle);
+    }
+    assertThat(battle.getAbilityUses()).hasSize(1);
+    Standard1v1Battle.AbilityUse use = battle.getAbilityUses().get(0);
+    assertThat(use.outcome().code()).isEqualTo(AbilityCommand.OK);
+    assertThat(use.outcome().requested()).containsExactly(barbarian);
+    assertThat(use.outcome().elixirAfter())
+        .isEqualTo(use.outcome().elixirBefore() - abilityCost * KingElixir.SCALE);
+    assertThat(elixir).isGreaterThanOrEqualTo(abilityCost);
+    limit = battle.getBattle().getTick() + 30;
+    while (barbarian.getView().getState() != GridEntityState.CASTING) {
+      assertThat(battle.getBattle().getTick()).isLessThan(limit);
+      step(battle);
+    }
+  }
+
+  @Test
+  @DisplayName(
       "a hero slot on a spell or building card with no hero form is refused, as no reference"
           + " holds it")
   void theHeroSlotsNoReferenceHoldsAreRefused() {

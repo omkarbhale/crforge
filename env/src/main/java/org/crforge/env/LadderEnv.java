@@ -1562,9 +1562,10 @@ public final class LadderEnv extends BufferedEnv {
   /**
    * The unit a seat's ability action of a champion slot names: the one the player's commands find
    * for the slot ({@link PlayerCommands#championUnit}), the unit of the play the slot follows whose
-   * row names the champion's ability, not a clone; null when the slot follows no play, or no play
-   * of the side that has run made such a unit (a champion an action spawned, which the player's
-   * commands cannot name). Found once per play the slot follows.
+   * row names the champion's ability, not a clone, else the first live character the slot follows
+   * (a champion the play did not make itself, as the hero Barbarian Barrel's roll lets out its
+   * barbarian); null when the slot follows no play, or no such unit stands yet. Found once per play
+   * the slot follows.
    */
   private CharacterEntity findAbilityUnit(int seat, int slot) {
     ChampionController controller = standard.getWorld().kingTower(seat).championSlot(slot + 1);

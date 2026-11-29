@@ -390,7 +390,7 @@ The recordings agree: every command of every reference battle and coverage battl
 In the battle core `Standard1v1Battle.PLAY_DELAY_TICKS` is the 20. A player or an agent of the battle core gives its commands through `PlayerCommands`, as a player's client does:
 
 - `playCard` plays a deck card, a Mirror or a variant card, from a hand slot.
-- `useAbility` names a unit a play of its side made.
+- `useAbility` names a unit of its side by its name: one a play of its side made, or a live champion one of its king's champion slots follows that the play did not make itself (the Barb Log hero, which its barrel lets out), which the command names by its game object id, as a replay's does.
 
 Both stamp the command with the tick counter, or 1 at tick 0, and queue it to run 20 steps after the stamp. They first try it as the client does, returning a `Giving` that names the refusal (`Refusal`, with the command's own code) or the given and run ticks, the cost promised and, for a play, the point sent. A refused giving changes nothing.
 
