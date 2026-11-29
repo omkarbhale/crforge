@@ -45,8 +45,10 @@
  * ({@link org.crforge.presentation.TickFrame#areaHitPasses}), and what made a character outside a
  * card play, its place in its batch and the action or buff row the making ran ({@link
  * org.crforge.presentation.EntityFrame#maker}), and whether a character's WARP tag is set as a warp
- * flies it ({@link org.crforge.presentation.EntityFrame#warping}), each as the battle holds it; how
- * a view shows them is the plugin's.
+ * flies it ({@link org.crforge.presentation.EntityFrame#warping}), and a character's height and
+ * dash timers ({@link org.crforge.presentation.EntityFrame#characterHeight}, {@link
+ * org.crforge.presentation.EntityFrame#dashTimers}), each as the battle holds it; how a view shows
+ * them is the plugin's.
  *
  * <h2>Tick-driven</h2>
  *
@@ -62,7 +64,7 @@
  *
  * <ul>
  *   <li>TODO per-tick character fields: burst and special load progress, attack count, deploy
- *       countdown, height, target id, whether a king tower is inactive
+ *       countdown, target id, whether a king tower is inactive
  *   <li>TODO per-tick projectile fields: start, aim height, facing, target id
  *   <li>TODO match fields: a hand card's hero form and spell variant, a play's actual cost
  *   <li>TODO action meters and roles, which the frames the visualizer draws already hold

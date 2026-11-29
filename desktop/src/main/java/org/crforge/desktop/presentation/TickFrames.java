@@ -25,6 +25,7 @@ import org.crforge.presentation.AttackFrame;
 import org.crforge.presentation.CardFrame;
 import org.crforge.presentation.CardPlayFrame;
 import org.crforge.presentation.DashFrame;
+import org.crforge.presentation.DashTimerFrame;
 import org.crforge.presentation.DeathFrame;
 import org.crforge.presentation.DeployArea;
 import org.crforge.presentation.EntityFrame;
@@ -346,7 +347,14 @@ final class TickFrames {
         view.carrierId() == EntityView.NO_CARRIER ? EntityFrame.NO_CARRIER : view.carrierId(),
         animation,
         maker,
-        view.warping());
+        view.warping(),
+        view.leap().height(),
+        view.leap() == EntityView.Leap.NONE
+            ? DashTimerFrame.NONE
+            : new DashTimerFrame(
+                view.leap().windupMs(),
+                view.leap().flightTimeLeftMs(),
+                view.leap().landingHoldMs()));
   }
 
   /**

@@ -331,6 +331,32 @@ class PresentationApiTest {
   /** Those signatures are held for crforge-render, whose tests and tools construct frames. */
   @Test
   @DisplayName(
+      "the constructors from before the character height and dash timers tell 0 and"
+          + " DashTimerFrame.NONE; the canonical one holds them beside the WARP tag")
+  void characterHeightAndDashTimers() {
+    MakerFrame witch = new MakerFrame(9, "Witch", MakerKind.SPAWN, 2, 4);
+    EntityFrame warping = withWarping(withMaker(withCarrier(entity(1), 7), witch), true);
+    for (EntityFrame old :
+        List.of(entity(1), withLevel(entity(1), 11), withCarrier(entity(1), 7), warping)) {
+      assertThat(old.characterHeight()).isZero();
+      assertThat(old.dashTimers()).isEqualTo(DashTimerFrame.NONE);
+    }
+    DashTimerFrame timers = new DashTimerFrame(0, 350, 0);
+    EntityFrame leaping = withLeap(warping, 3000, timers);
+    assertThat(leaping.characterHeight()).isEqualTo(3000);
+    assertThat(leaping.dashTimers()).isEqualTo(timers);
+    assertThat(leaping.height()).as("a projectile's height stays apart").isZero();
+    assertThat(leaping.warping()).isTrue();
+    assertThat(leaping.maker()).isEqualTo(witch);
+    assertThat(withLeap(warping, 0, DashTimerFrame.NONE)).isEqualTo(warping);
+    assertThat(leaping).isNotEqualTo(warping);
+    assertThat(DashTimerFrame.NONE).isEqualTo(new DashTimerFrame(0, 0, 0));
+    assertThatThrownBy(() -> withLeap(warping, 0, null)).isInstanceOf(NullPointerException.class);
+  }
+
+  /** Those signatures are held for crforge-render, whose tests and tools construct frames. */
+  @Test
+  @DisplayName(
       "the constructors from before warping tell it false; the canonical one holds it beside the"
           + " maker")
   void warping() {
@@ -780,6 +806,48 @@ class PresentationApiTest {
         old.animationParameters(),
         old.maker(),
         warping);
+  }
+
+  private static EntityFrame withLeap(
+      EntityFrame old, int characterHeight, DashTimerFrame dashTimers) {
+    return new EntityFrame(
+        old.id(),
+        old.kind(),
+        old.side(),
+        old.name(),
+        old.x(),
+        old.y(),
+        old.radius(),
+        old.hitPoints(),
+        old.maxHitPoints(),
+        old.shield(),
+        old.maxShield(),
+        old.air(),
+        old.king(),
+        old.state(),
+        old.deploying(),
+        old.hidden(),
+        old.hasTarget(),
+        old.targetX(),
+        old.targetY(),
+        old.headingX(),
+        old.headingY(),
+        old.aimX(),
+        old.aimY(),
+        old.height(),
+        old.statuses(),
+        old.isClone(),
+        old.level(),
+        old.attack(),
+        old.chargeProgress(),
+        old.charging(),
+        old.forcedAnimation(),
+        old.carrierId(),
+        old.animationParameters(),
+        old.maker(),
+        old.warping(),
+        characterHeight,
+        dashTimers);
   }
 
   private static EntityFrame withMaker(EntityFrame old, MakerFrame maker) {

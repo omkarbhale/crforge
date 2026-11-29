@@ -504,7 +504,9 @@ class TickEventLogTest {
                     e.carrierId(),
                     List.of(),
                     MakerFrame.NONE,
-                    e.warping()))
+                    e.warping(),
+                    e.characterHeight(),
+                    e.dashTimers()))
         .toList();
   }
 
