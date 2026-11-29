@@ -91,7 +91,6 @@ class PresentationApiTest {
     plugin.pointerMoved(-5, 2000, false);
   }
 
-  /** Those signatures are held for crforge-render, whose tests and harness construct contexts. */
   /** That signature is held for crforge-render, whose tests construct hand cards. */
   @Test
   @DisplayName(
@@ -108,6 +107,7 @@ class PresentationApiTest {
     assertThat(hero).isNotEqualTo(new CardFrame("MegaMinion", 3, 11, false, true, 0, 0, false));
   }
 
+  /** Those signatures are held for crforge-render, whose tests and harness construct contexts. */
   @Test
   @DisplayName(
       "the context constructors from before the deploy tiles tell no tiles and no placement")
