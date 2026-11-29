@@ -560,7 +560,7 @@ public final class BattleAdapter {
         pending,
         unavailableReason,
         side.evolutionCount(deckIndex),
-        side.slotFlags(deckIndex) == MatchSide.EVOLUTION_SLOT && evolved != card
+        (side.slotFlags(deckIndex) & MatchSide.EVOLUTION_SLOT) != 0 && evolved != card
             ? evolved.darkElixirCost()
             : 0,
         item.field() == EvolutionItem.EVOLVED,

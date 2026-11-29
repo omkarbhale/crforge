@@ -19,8 +19,11 @@ package org.crforge.presentation;
  * @param available whether it can be selected now; never for the next card, which is not in hand
  * @param evolutionCount the king's count for an evolution slot's card, 0 for any other: its plays
  *     since its last evolved or hero play, up to its need
- * @param evolutionNeed the count its evolved row asks for, 0 for a card that does not evolve: one
- *     outside an evolution slot, also in a hero slot, or without an evolved row
+ * @param evolutionNeed the count its evolved row asks for (its DarkElixirCost), 0 for a card
+ *     outside an evolution slot or without an evolved row. A card in both an evolution slot and the
+ *     hero slot tells it too, from API 1.11 (0 before): the client's card display draws its
+ *     evolution slot's diamond with the cycles. crforge plays such a card as its hero form while
+ *     its count is short, and that play resets the count, so its count stays 0 below the need
  * @param evolved whether its next play is evolved
  * @param hero whether its next play is its hero form ({@link CardForm#HERO}): the card item its
  *     side builds for its deck index carries the hero field, as a card in its deck's hero slot does

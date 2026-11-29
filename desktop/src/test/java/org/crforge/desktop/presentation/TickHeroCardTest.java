@@ -162,6 +162,90 @@ class TickHeroCardTest {
     assertThat(heroBackInHand).as("and cycled back into it, still hero").isTrue();
   }
 
+  /** The Knight first, in both an evolution slot and the hero slot, and seven other cards. */
+  private static final List<String> KNIGHT_FIRST =
+      List.of(
+          "Knight", "Archer", "MegaMinion", "Giant", "Minions", "Musketeer", "Fireball", "Arrows");
+
+  @Test
+  @DisplayName(
+      "a card in both an evolution slot and the hero slot tells its evolved row's need in hand and"
+          + " as the next card, beside hero, with the count the king keeps for it")
+  void aCardInBothSlotsTellsItsNeed() {
+    Standard1v1Battle battle = null;
+    for (int word = 0; battle == null; word++) {
+      Standard1v1Battle candidate = new Standard1v1Battle(tables);
+      int[] slots = new int[8];
+      slots[0] = MatchSide.EVOLUTION_SLOT | MatchSide.HERO_SLOT;
+      LadderMatch match =
+          candidate.startLadderMatch(KNIGHT_FIRST, OTHER, word, 0, slots, new int[8]);
+      if (Arrays.stream(match.side(0).getHand().slots()).anyMatch(index -> index == 0)) {
+        battle = candidate;
+      }
+    }
+    MatchSide side = battle.getMatch().side(0);
+    MatchCard knight = side.deck().get(0);
+    int need = knight.formRow(MatchCard.EVO_FORM).darkElixirCost();
+    assertThat(need).isPositive();
+    BattleSession session = BattleSession.of(battle);
+    List<TickFrame> frames = new ArrayList<>();
+    List<Integer> counts = new ArrayList<>();
+    session.setStepListener(
+        () -> {
+          frames.add(
+              TickFrames.of(
+                  BattleAdapter.frame(session), List.of(), List.of(), List.of(), List.of()));
+          counts.add(side.evolutionCount(0));
+        });
+    // Play the Knight, then cycle the other cards until it is the next card and back in hand.
+    boolean played = false;
+    for (int i = 0; i < 1200 && session.step(); i++) {
+      if (battle.getBattle().getTick() < battle.getMatch().getStartCooldownTicks()
+          || side.wholeElixir() < 9) {
+        continue;
+      }
+      for (int slot = 0; slot < 4; slot++) {
+        int index = side.getHand().slots()[slot];
+        if (index < 0 || (index == 0) == played) {
+          continue;
+        }
+        battle.play(
+            battle.getBattle().getTick(),
+            battle.getWorld().getRecords().card(side.deck().get(index).name()),
+            LEVEL,
+            0,
+            index == 0 ? 3500 : 9000,
+            index == 0 ? 9000 : 6000,
+            "p" + i);
+        played |= index == 0;
+        break;
+      }
+    }
+    assertThat(session.getHalted()).isNull();
+    assertThat(played).isTrue();
+
+    boolean inHand = false;
+    boolean next = false;
+    for (int i = 0; i < frames.size(); i++) {
+      SideFrame frame = frames.get(i).sides().get(0);
+      List<CardFrame> cards = new ArrayList<>(frame.hand());
+      cards.add(frame.next());
+      for (CardFrame card : cards) {
+        if (card.name().equals("Knight")) {
+          assertThat(card.evolutionNeed()).as("tick %s", frames.get(i).tick()).isEqualTo(need);
+          assertThat(card.evolutionCount()).isEqualTo(counts.get(i));
+          assertThat(card.hero()).isNotEqualTo(card.evolved());
+        } else {
+          assertThat(card.evolutionNeed()).isZero();
+        }
+      }
+      inHand |= frame.hand().stream().anyMatch(c -> c.name().equals("Knight"));
+      next |= frame.next().name().equals("Knight");
+    }
+    assertThat(inHand).as("told in hand").isTrue();
+    assertThat(next).as("told as the next card").isTrue();
+  }
+
   /** Through the real host, as a plugin jar is found: the hero form reaches a plugin's frames. */
   @Test
   @DisplayName("the host tells a plugin the hero slot's card's hero form")
