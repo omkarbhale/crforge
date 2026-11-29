@@ -424,13 +424,6 @@ public record EntityView(
   }
 
   /**
-   * A character's charge.
-   *
-   * @param progress the movement component's charge progress: -1 while no charge is in progress or
-   *     its movement component is off, else 0 rising toward 10000, complete at 10000 or more
-   * @param charging whether its CHARGING tag bit is set
-   */
-  /**
    * A character's height and dash timers, copied after the step.
    *
    * @param height its own height and its height offset together, the height the contact passes
@@ -445,6 +438,13 @@ public record EntityView(
     public static final Leap NONE = new Leap(0, 0, 0, 0);
   }
 
+  /**
+   * A character's charge.
+   *
+   * @param progress the movement component's charge progress: -1 while no charge is in progress or
+   *     its movement component is off, else 0 rising toward 10000, complete at 10000 or more
+   * @param charging whether its CHARGING tag bit is set
+   */
   public record Charge(int progress, boolean charging) {
 
     /** No charge: anything but a character, or a character with none in progress. */
