@@ -45,8 +45,8 @@
  * ({@link org.crforge.presentation.TickFrame#areaHitPasses}), and what made a character outside a
  * card play, its place in its batch and the action or buff row the making ran ({@link
  * org.crforge.presentation.EntityFrame#maker}), and whether a character's WARP tag is set as a warp
- * flies it ({@link org.crforge.presentation.EntityFrame#warping}), a character's height and
- * dash timers ({@link org.crforge.presentation.EntityFrame#characterHeight}, {@link
+ * flies it ({@link org.crforge.presentation.EntityFrame#warping}), a character's height and dash
+ * timers ({@link org.crforge.presentation.EntityFrame#characterHeight}, {@link
  * org.crforge.presentation.EntityFrame#dashTimers}), and whether a hand card's next play is its
  * hero form ({@link org.crforge.presentation.CardFrame#hero}), each as the battle holds it; how a
  * view shows them is the plugin's. A card's star level is not told: neither the battle nor a
