@@ -22,6 +22,11 @@ package org.crforge.presentation;
  * @param evolutionNeed the count its evolved row asks for, 0 for a card that does not evolve: one
  *     outside an evolution slot, also in a hero slot, or without an evolved row
  * @param evolved whether its next play is evolved
+ * @param hero whether its next play is its hero form ({@link CardForm#HERO}): the card item its
+ *     side builds for its deck index carries the hero field, as a card in its deck's hero slot does
+ *     whenever its next play is not evolved (a card in both an evolution slot and the hero slot
+ *     plays evolved once its count is reached, and hero otherwise). Never with {@link #evolved};
+ *     false for {@link #NONE} and for a frame built without it
  */
 public record CardFrame(
     String name,
@@ -31,8 +36,26 @@ public record CardFrame(
     boolean available,
     int evolutionCount,
     int evolutionNeed,
-    boolean evolved) {
+    boolean evolved,
+    boolean hero) {
 
   /** No card: an empty hand slot, or no next card. */
-  public static final CardFrame NONE = new CardFrame("", 0, 0, false, false, 0, 0, false);
+  public static final CardFrame NONE = new CardFrame("", 0, 0, false, false, 0, 0, false, false);
+
+  /**
+   * A card whose next play is not its hero form. Kept on purpose: crforge-render builds against
+   * this module live, and its tests construct frames with this signature, so removing it breaks
+   * them.
+   */
+  public CardFrame(
+      String name,
+      int cost,
+      int level,
+      boolean pending,
+      boolean available,
+      int evolutionCount,
+      int evolutionNeed,
+      boolean evolved) {
+    this(name, cost, level, pending, available, evolutionCount, evolutionNeed, evolved, false);
+  }
 }

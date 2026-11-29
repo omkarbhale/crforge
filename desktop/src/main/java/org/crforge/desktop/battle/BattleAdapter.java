@@ -552,6 +552,7 @@ public final class BattleAdapter {
       boolean pending,
       String unavailableReason) {
     MatchCard evolved = card.formRow(MatchCard.EVO_FORM);
+    EvolutionItem item = side.item(deckIndex);
     return new BattleFrame.CardView(
         card.name(),
         card.cost(),
@@ -562,6 +563,7 @@ public final class BattleAdapter {
         side.slotFlags(deckIndex) == MatchSide.EVOLUTION_SLOT && evolved != card
             ? evolved.darkElixirCost()
             : 0,
-        side.item(deckIndex).field() == EvolutionItem.EVOLVED);
+        item.field() == EvolutionItem.EVOLVED,
+        item.field() == EvolutionItem.HERO);
   }
 }

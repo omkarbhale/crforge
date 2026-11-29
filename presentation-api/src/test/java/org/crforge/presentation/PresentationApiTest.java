@@ -92,6 +92,22 @@ class PresentationApiTest {
   }
 
   /** Those signatures are held for crforge-render, whose tests and harness construct contexts. */
+  /** That signature is held for crforge-render, whose tests construct hand cards. */
+  @Test
+  @DisplayName(
+      "the CardFrame constructor from before the hero form tells it false; the canonical one holds"
+          + " it beside evolved")
+  void heroForm() {
+    CardFrame knight = new CardFrame("Knight", 3, 11, false, true, 0, 0, false);
+    assertThat(knight.hero()).isFalse();
+    assertThat(CardFrame.NONE.hero()).isFalse();
+    assertThat(new CardFrame("Knight", 3, 11, false, true, 0, 0, false, false)).isEqualTo(knight);
+    CardFrame hero = new CardFrame("MegaMinion", 3, 11, false, true, 0, 0, false, true);
+    assertThat(hero.hero()).isTrue();
+    assertThat(hero.evolved()).isFalse();
+    assertThat(hero).isNotEqualTo(new CardFrame("MegaMinion", 3, 11, false, true, 0, 0, false));
+  }
+
   @Test
   @DisplayName(
       "the context constructors from before the deploy tiles tell no tiles and no placement")

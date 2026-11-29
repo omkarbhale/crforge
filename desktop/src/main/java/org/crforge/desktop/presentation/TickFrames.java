@@ -265,7 +265,8 @@ final class TickFrames {
             card.unavailableReason() == null,
             card.evolutionCount(),
             card.evolutionNeed(),
-            card.evolved());
+            card.evolved(),
+            card.hero());
   }
 
   private static AbilityFrame ability(AbilityView ability) {
