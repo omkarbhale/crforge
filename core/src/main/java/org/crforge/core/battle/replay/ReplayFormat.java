@@ -118,6 +118,13 @@ public record ReplayFormat(
    */
   public static final String TRAIL_PROGRESS_FIELD = "trl";
 
+  /**
+   * The player data field that names the player's competitive league: a signed data id of a row of
+   * the competitive leagues table, which holds the league's labels, rank and icons, presentation
+   * only.
+   */
+  public static final String COMPETITIVE_LEAGUE_FIELD = "cpl";
+
   /** The fields of version 14.593.1's replays, which every version's replays share. */
   public static final ReplayFormat V14_593_1 =
       new ReplayFormat(
@@ -221,7 +228,8 @@ public record ReplayFormat(
    * <p>A Ladder battle under an event is read too ({@link #ladderEvents}): its event block, game
    * mode type {@value #EVENT_GAME_MODE_TYPE}, the event's trail and id, and the card level minimum,
    * which is no longer pinned to 0; each player data entry may hold the player's trail progress
-   * ({@value #TRAIL_PROGRESS_FIELD}), carried. Traced on client 16.635.1 only.
+   * ({@value #TRAIL_PROGRESS_FIELD}) and competitive league ({@value #COMPETITIVE_LEAGUE_FIELD}),
+   * both carried. Traced on client 16.635.1 only.
    *
    * <p>The header switch {@value #SEB_FIELD}, true in a challenge's replays, is carried, no longer
    * pinned to false: the game stores it with the header and reads it only to write the header out
@@ -238,8 +246,8 @@ public record ReplayFormat(
    * game client's: client 16.402.17's replays of data version 16.402.18 decided them for every data
    * version that client runs ({@link GameVersions#CLIENT_16_402_17_DATA}); its replays of 16.402.19
    * write the same fields. Client 16.635.1's replays of data version 16.635.3 decided {@link
-   * #V16_635_1} for every data version that client runs ({@link
-   * GameVersions#CLIENT_16_635_1_DATA}).
+   * #V16_635_1}; client 16.635.13 writes and reads the same fields, so it holds for every data
+   * version 16.635.13 runs ({@link GameVersions#CLIENT_16_635_13_DATA}).
    */
   private static final Map<String, ReplayFormat> BY_VERSION = byVersion();
 
@@ -253,18 +261,24 @@ public record ReplayFormat(
    * switches {@code cardlvlmin}, {@code rrb} and {@code seb}, and the players' king levels ({@code
    * kt}), and keeps 14.593.1's arena. The recorded battles of such cases on data version 16.402.18
    * play the same with the request lists empty, the switches at the values this client's replays
-   * pin, the arena of this client's replays and a king level of 1 for each side added, so each king
-   * stands at level 1, as the 14.593.1 fields give it; without a king level, the avatar's exp level
-   * does not change it. The fields are the client's, as its replays' are ({@link #BY_VERSION}), so
-   * they hold on every data version the client runs.
+   * pin, the arena of this client's replays and a king level of 1 for each side added. That a king
+   * level of 1 plays the same does not make it the absent one: the game reads a missing king level
+   * as 0 and creates the king one step below its first level, whose hit points and hits are the
+   * first level's, so only a change of the king's level tells the two apart ({@link
+   * ReplayScenario#GENERATED_KING_LEVEL}); without a king level, the avatar's exp level does not
+   * change it. The fields are the client's, as its replays' are ({@link #BY_VERSION}), so they hold
+   * on every data version the client runs.
    *
-   * <p>Client 16.635.1 reads such a case by the same fields, for every data version it runs ({@link
-   * GameVersions#CLIENT_16_635_1_DATA}). Its recorded battles of generated cases on data version
-   * 16.635.3 play the same with the request lists empty, the switches {@code cardlvlmin} 0, {@code
-   * rrb} and {@code seb} false and a king level of 1 for each side added, all together, and on one
-   * case also the request lists, the switches and the king levels each added alone; a king level of
-   * 2 raises that side's king to that level's hit points, so the absent king level is 1; without a
-   * king level, the avatar's exp level does not change the battle.
+   * <p>Client 16.635.1 reads such a case by the same fields, and so does client 16.635.13, for
+   * every data version 16.635.13 runs ({@link GameVersions#CLIENT_16_635_13_DATA}). Its recorded
+   * battles of generated cases on data version 16.635.3 play the same with the request lists empty,
+   * the switches {@code cardlvlmin} 0, {@code rrb} and {@code seb} false and a king level of 1 for
+   * each side added, all together, and on one case also the request lists, the switches and the
+   * king levels each added alone; a king level of 2 raises that side's king to that level's hit
+   * points. The absent king level is 0, as on client 16.402.17: each king is created one step below
+   * its first level, and the Royal Chef's level-up landing on such a king brings it to its first
+   * level with its hit points unchanged, where a king of level 1 is raised to the second level's;
+   * without a king level, the avatar's exp level does not change the battle.
    */
   private static final Map<String, ReplayFormat> GENERATED_BY_VERSION = generatedByVersion();
 
@@ -275,7 +289,7 @@ public record ReplayFormat(
     for (String version : GameVersions.CLIENT_16_402_17_DATA) {
       byVersion.put(version, V16_402_18.forDataVersion(version));
     }
-    for (String version : GameVersions.CLIENT_16_635_1_DATA) {
+    for (String version : GameVersions.BATTLE_DATA) {
       byVersion.put(version, V16_635_1.forDataVersion(version));
     }
     return Map.copyOf(byVersion);
@@ -288,7 +302,7 @@ public record ReplayFormat(
     for (String version : GameVersions.CLIENT_16_402_17_DATA) {
       byVersion.put(version, V14_593_1.forDataVersion(version));
     }
-    for (String version : GameVersions.CLIENT_16_635_1_DATA) {
+    for (String version : GameVersions.BATTLE_DATA) {
       byVersion.put(version, V14_593_1.forDataVersion(version));
     }
     return Map.copyOf(byVersion);
@@ -326,6 +340,22 @@ public record ReplayFormat(
     return dataVersion == null
         ? Optional.empty()
         : Optional.ofNullable(GENERATED_BY_VERSION.get(dataVersion));
+  }
+
+  /**
+   * Whether a replay may carry the client 17 input summary (ReplayScenario reads it): generated
+   * battles carry it empty, the game's replays one entry per player, and older recordings may omit
+   * it.
+   */
+  public boolean inputSummary() {
+    return GameVersions.CLIENT_17_456_DATA.contains(dataVersion);
+  }
+
+  /** Client 17 player-data fields qualified only at the recorded startup sentinel. */
+  public Map<String, String> optionalPlayerPins() {
+    return GameVersions.CLIENT_17_456_DATA.contains(dataVersion)
+        ? Map.of("rgptwhl", "-1", "rgptwhr", "-1")
+        : Map.of();
   }
 
   /** The same fields, as another data version's. */
@@ -372,13 +402,15 @@ public record ReplayFormat(
 
   /**
    * The same fields with a Ladder battle under an event read: the card level minimum leaves the
-   * pinned header fields, and a player data entry may hold the trail progress.
+   * pinned header fields, and a player data entry may hold the trail progress and the competitive
+   * league.
    */
   private ReplayFormat withLadderEvents() {
     Map<String, String> pins = new LinkedHashMap<>(battlePins);
     pins.remove(CARD_LEVEL_MIN_FIELD);
     List<String> data = new ArrayList<>(playerData);
     data.add(TRAIL_PROGRESS_FIELD);
+    data.add(COMPETITIVE_LEAGUE_FIELD);
     return new ReplayFormat(
         dataVersion,
         rootPins,

@@ -1,3 +1,7 @@
+---
+description: 'The supplied answers crforge''s Clash Royale battle core carries, listed so they are not mistaken for settled behaviour.'
+---
+
 # The battle core's known assumptions
 
 These are supplied answers, recorded on the classes that carry them and listed here so they are not mistaken for settled behaviour.
@@ -64,6 +68,8 @@ These are supplied answers, recorded on the classes that carry them and listed h
   So its death action runs alone, and its death slot - the Battle Ram's two Barbarians - runs in the same pass. It leaves at the closing cleanup of the hit's tick, and a projectile it launched flies on without it.
 
   Only a hit the unit's tags forbid does not end so, and, on client 16.635.1, a hit discarded because its target left the attack range during the wind-up: under the global LOGIC_SKIP_KAMIKAZE_ON_DISCARDED_HIT, which 16.635.3 sets, such a hit skips its end and the unit lives on. The 16.402.x data versions do not publish the global, so their hits always end. No reference battle holds the skip yet.
+
+  Before the kill the end deletes the buffs with a death spawn it carries (the Witch Mother's curse, the Goblin Curse), so the kill makes no death spawn for them. On client 17.456 a buff with a death spawn put on it after that, before the kill at the tick's damage drain, is refused: a curse that lands in the tick of the hit leaves no hog either. On client 16.635.13 (data version 16.635.8) it is listed, and the kill makes its death spawn.
 
   A child its death spawn makes with a deploy time faces the way it faced, which no run holds.
 
@@ -132,7 +138,7 @@ These are supplied answers, recorded on the classes that carry them and listed h
 
   - a taunt with any column but its valid duration and buff, or longer than one step
   - a taunted rider or carrier
-  - a taunt that starts on a pathfinding unit, or steps on one routing across visible (a step on an underground unit, as a Mighty Miner switching lanes, lets it go at once)
+  - a taunt that starts on a unit tunnelling to its placement or routing across visible, or steps on one routing across visible. A taunt that starts on a unit routing across underground arms as on any unit; that happens only when the hero Knight's hit reaches a Mighty Miner still casting on the step its lane switch fires, as the taunt runs later in that step. A step on an underground unit, as a Mighty Miner switching lanes, lets it go at once
   - an object to force onto that is not in the battle
   - a following area effect placed by no action, or one that chains another or pulls
   - one hit per target without a hit action
@@ -219,7 +225,7 @@ These are supplied answers, recorded on the classes that carry them and listed h
 
   Its run, started in the pending pass that starts it, sets the attack sequence index to 0. Every attack that lands then tells each running instance of the unit, first to last, that it ended. The Berserker's run sets the index to 0 when it is above 0, else one up, so it runs 0, 1, 0, 1.
 
-  Both stores keep the index below the length of the order and ignore whether the targeting component is on. Its step does nothing and it never finishes by itself.
+  Both stores keep the index below the length of the order and ignore whether the targeting component is on. Its step does nothing and it never finishes by itself. An enchanting buff listed after the run hears each attack's end after it and may set the index to 2 (below).
 
   The Berserker's three entries are equal, Damage 40 and HitSpeedMultiplier 100, so the damage of each hit and the timer of the next attack are a plain attack's. Its row's own Damage is absent. Its AnimationsKeepLastFrame only shows something.
 
@@ -323,7 +329,7 @@ These are supplied answers, recorded on the classes that carry them and listed h
 
   The Archer Queen's ability fires TriggerDelay / 50 - 1 visits after her cast starts and applies ArcherQueenRapid to herself for 3500 ms, at her level, she its parent and source. Her attack restarts from its load time after the cast and steps 140 a visit, and she walks at 75 percent. While it lasts every character asker drops her at its next check, though an arrow in flight lands and area damage reaches her.
 
-  Its NotCloned is read only by the clone creator. A clone of a unit carrying such a buff is refused.
+  Its NotCloned is read only by the clone creator: a clone of a unit carrying the buff does not keep its copy, which is taken off the clone as it is made.
 
   A deck with two champion cards, which only another mode deals, is refused.
 
@@ -333,7 +339,9 @@ These are supplied answers, recorded on the classes that carry them and listed h
 
   A Mirror whose item repeats a play its client lists (waiting, or refused at its run with its promise kept) is refused as not modelled when that play's card and the king's last card would be sent on different tiles, a Mirror given while its king has no last card and a play of its side waits among them.
 
-  The screen's cancel of a card dragged back over the hand is a gesture, not a point, and is not modelled. No recording holds the giving: recordings carry only the points the clients sent. The screen's refusal of a card whose play waits is held by the recorded Ladder battles, which never play one, not by the client's try.
+  The screen cancels a card dropped beyond the player's own back edge of the arena, over the hand: a point before the start of the arena's length for side 0, at or past its end for side 1. `PlayerCommands.playCard` refuses it first, as `NO_TILE`. The band would also take the player's own back rows as deep as the game's edge margin, which no data sets, so it is 0 and no point on the arena is cancelled. This comes from the screen's handling and no recording holds it, nor any other giving: recordings carry only the points the clients sent. The screen's refusal of a card whose play waits is held by the recorded Ladder battles, which never play one, not by the client's try.
+
+  A play whose run the battle would refuse as not modelled for a reason it knows at the giving is refused as not modelled at the giving, by the run's own checks: a Mirror and another play of its side given in one tick, and a play of an evolution slot's card while another play of it is due or after one was refused at its placement. This is no claim about the game's client, which sends such a play: it keeps a player's or agent's battle from halting in a later step.
 
 - The Little Prince's ability keeps his target through the cast, so his attack time and his speed-ups wait out the 18 visits.
 
@@ -524,6 +532,10 @@ These are supplied answers, recorded on the classes that carry them and listed h
 
   A Mirror after an evolved play repeats the deck card itself, after a hero play the hero row, which is a champion and refused. The marks an evolved or hero play leaves on its objects and its king are not carried: no battle code reads them.
 
+  A Mirror in its deck's evolution slot counts its plays as any evolution slot card does, against its evolved row's DarkElixirCost (Mirror_EV1, 2), and its item carries its evolution field and its count plus 1. The evolved Mirror repeats a last card that has an evolved row as that row, at the Mirror's level plus MIRROR_EVO_LEVEL_OFFSET (1, as MIRROR_LEVEL_OFFSET), for the Mirror's ManaCost plus the evolved row's. The player's client asks this of the deck card itself, whatever form the last play had, so after a hero play of a card that also has an evolved row (the Knight) the evolved Mirror repeats the evolved row, not the hero row. After a card with no evolved row it repeats the card as a Mirror that is not evolved does, at MIRROR_LEVEL_OFFSET: after a hero play of such a card (the Mega Minion) the hero row, after the Merge Maiden the option it was played as. The play resets the Mirror's count, and the evolved Mirror's own row adds nothing to the play: it sets no action. An evolved Mirror of a card with an evolved row whose row sets MirrorUsesRootSpell false (no shipped row) and a Mirror of the evolution slot after one of its plays was refused at its run are refused.
+
+  The client does not repeat a card evolved when its evolved row is listed in the excluded evolutions of the Mirror's side (the player data's `es`): it repeats the card itself at MIRROR_LEVEL_OFFSET, as a Mirror that is not evolved does, for the Mirror's ManaCost plus the card's. Only the Mirror's own side's list counts; a row only the other side lists is still repeated evolved. The list changes no other item: a card in the evolution slot whose own evolved row is listed, the Mirror with Mirror_EV1 as the 16.635.8 replays list it among them, is built evolved once its count reaches its evolved row's DarkElixirCost, as any evolution slot card is.
+
   A spell or building card in the evolution slot is counted and cast as a troop card is. The item, the count and the row cast do not ask which kind of card it is, and the evolved row is refused as it is cast when it sets something its kind's cast does not model.
 
   A spell's action on its cast (OnExecuteAction, only the evolved Goblin Barrel's) runs as the cast's last step on the side's king tower at once, with the first object the cast made as its cause. Its mirrored extra spell throws its projectile for the cause's side and level from where the cause stands, at its height, to the cause's aim (its target's position when it homes onto one) turned over across the arena's width. It throws with no delay, handed to the holder after the cast's own. A mirrored extra spell whose cause is not a projectile is refused.
@@ -532,13 +544,15 @@ These are supplied answers, recorded on the classes that carry them and listed h
 
   The barbarian its roll leaves carries the play, so the slot follows it, and starts its actions as the holder admits it. The barbarian's ability rerolls it. It backs off toward its own side over the spawn delay, then rolls forward in a barrel it launches and follows a step behind, healed by half its missing hit points and raising NO_DAMAGE, UNTARGETABLE and NO_ATTACK among its rolling tags each step. It deploys again where the barrel ends, its path and target reset.
 
-  The damage entry refuses an entity whose tag word holds NO_DAMAGE. A deflected roll is refused.
+  The damage entry refuses an entity whose tag word holds NO_DAMAGE.
+
+  An enemy's Deflect may turn the reroll's barrel back. The barbarian then goes over to the other side: on the first step its run finds the barrel's count of deflections changed, it takes the side of the other side's summoner (its king), that summoner's cast and no play, so no champion slot follows it, and it rolls back with the barrel. A count that went up by two in one step turns it over once. As a barrel turned an odd number of times ends, the reroll's deflected action runs on the barbarian after its end action, its cause the summoner facing it: the hero Barbarian Barrel's turns it into the naked barbarian, for the side it is on now, which deploys there and faces that side's forward. A summoner carries no play, so a slot of the new side that holds the barbarian's champion from the deck but follows no play yet follows the turned barbarian, as it would any copy no play made, while a slot that follows a play does not. A Deflect of each side turns the barrel back to the barbarian's first side: that turn takes it over again, so its own slot, which follows the play that made it, lets it go. A third turn is past the most a projectile takes (MAX_DEFLECTION_TIMES): it ends the barrel on that step, before the run sees the count again, so the barbarian stays where it is and the odd count gives it the deflected row on its own side.
 
   Refused:
 
   - a hero slot on a building card or on a spell card with no hero form
   - a deflected projectile whose impact would make its deflected spawn
-  - slot flags on the Mirror or a variant card
+  - slot flags on a variant card, and the Mirror in a slot that is both the evolution and the hero slot
   - two copies of an evolution slot's card in a deck, which no reference holds
   - a play of an evolution slot's card while another play of it is due, as the client builds the item from the count before that play runs and the battle builds it as the play runs
 
@@ -558,7 +572,7 @@ These are supplied answers, recorded on the classes that carry them and listed h
 
   The players' word is supplied as 0 and the battle's source starts from its default state. What a server battle starts them from is not established.
 
-- A Path of Legends replay, game mode Ranked1v1_NewArena, is played as a Ladder match. Its game mode row differs from the Ladder row only in the card level adjustment (Tournament), the fixed arena and whether it is a Ladder mode, and the replay mapping checks that the tables still say so.
+- A Path of Legends replay, game mode Ranked1v1_NewArena or, from the season of 2026-11-03, Ranked1v1_NewArena2 (the new arena), is played as a Ladder match. Each game mode row differs from the Ladder row only in the card level adjustment (Tournament), the fixed arena and whether it is a Ladder mode, and the replay mapping checks that the tables still say so. The two rows differ from each other in the fixed arena only.
 
   Its replays write game mode type 13, level cap 16 and trail -1 in the battle header, which the mapping pins. They also carry three fields with no battle input:
 
@@ -567,6 +581,8 @@ These are supplied answers, recorded on the classes that carry them and listed h
   - each avatar's `rnk_sc` (the player's ranked score)
 
   Recorded battles of a Ladder replay with that header play exactly as the Ladder replay: cards, princess towers and kings at levels below and at the highest, 16.
+
+  The 15,875 Ranked1v1_NewArena2 battles of the 16.635.8 coverage set all write that header. Played as Ladder, all 15,875 match to the end.
 
   The header is a battle input all the same. In the recordings:
 
@@ -583,6 +599,13 @@ These are supplied answers, recorded on the classes that carry them and listed h
   - whether it is a challenge mode, matchmaking
 
   Its replays write game mode type 16, level cap 0, tps 2 and the event's trail and id, and `seb` true. The game reads tps only to ask whether it is 0, and `seb` only to write the header out again.
+
+- A battle of the game mode Showdown_Friendly, the classic 1v1 battle of an event, is played as a Ladder match under its event (client 16.635.13). Its game mode row differs from the Ladder row in the card level adjustment (Friendly) and in columns the battle reads nothing of, which the replay mapping checks the tables still say:
+
+  - the icon, the three text ids and whether trophies are shown, presentation
+  - whether it is a challenge mode, matchmaking
+
+  Its replays write game mode type 16, level cap 0, tps 0 and the event's trail and id. With a tps of 0 the game leaves the players' scores as they are when the battle ends, where any other value changes them by the result; it also reads tps to draw the end of the battle. No rule of the battle reads a score: the mode's recorded battles play the same step for step at tps 0, 1 and 2. Each mode stays pinned to the tps its own replays write.
 
   Under the Friendly card level adjustment the game sets every level itself, whatever levels the replay writes. Each side's king and towers, princesses or a tower card alike, stand at the SummonerLevel of the exp level the global TOURNAMENT_MAX_EXP_LEVEL names, and each deck card at its rarity's TournamentLevelIndex (plus its RelativeLevel, plus 1). In the recordings, changing the replay's king levels, tower selection levels or deck card levels leaves the battle unchanged, and the same battle under the Ladder row puts the kings back at their own levels. A card level minimum other than 0 stays unsupported, as does a challenge without an event or under another card level adjustment.
 
@@ -814,7 +837,7 @@ These are supplied answers, recorded on the classes that carry them and listed h
 
   Only the rings of the enemy princess towers still listed are looked at: not the king's, and not a destroyed tower's once the cleanup has taken it out. So a building that surfaces there, or on no ring point at all, comes up again where it stood. The arena-quarter rule and character spawns or reappear actions of the relocation are refused.
 
-  A morph into a character, of another rarity, of a unit riding another or carrying buffs, or out of the deploying and waiting states is refused.
+  A morph into a character, of another rarity, of a unit riding another or carrying buffs, or out of the deploying and waiting states is refused. So is a morph of a unit that a projectile's hit list or an area effect's hit-once list holds: the game lists the new object in that list too, so a rolling body that hit the dig would pass the building by. No shipped dig is ever listed, as a dig has no collision radius (`BattleMorphIdListTest`).
 
   A card that names no unit - no summoned character, second group or list - but casts a projectile or an area effect is a spell whichever card table it is in.
 
@@ -887,7 +910,7 @@ These are supplied answers, recorded on the classes that carry them and listed h
 
   A lane switch, the Mighty Miner's, fires nine ticks into its cast. The unit is aimed at the mirror of its position across the arena's width, its own length kept, moved 250 inside the arena and off water, and sent there in the in-game pathfinding state, which ends the cast. Every projectile aimed at it whose row allows it loses it and lands on nothing.
 
-  A projectile launched in that step joins the battle after the drop. Its first flight step finds the unit routing across and runs the same reset, emptying the damage on its way to the unit and dropping it from every projectile aimed at it that allows it, and it flies on to where the unit stood.
+  A projectile launched in that step joins the battle after the drop. Its first flight step finds the unit routing across and runs the same reset, emptying the damage on its way to the unit and dropping it from every projectile aimed at it that allows it, and it flies on to where the unit stood. A Fisherman's hook launched in that step lets the unit go the same way on its first flight step and ends there, where it was launched, with no pull and no impact, and the Fisherman's targeting goes on once it has left.
 
   A projectile aimed at the unit whose row keeps its target through that reset, the Royal Chef's pancake, keeps the unit, follows it across and lands on it. It hands back its part of the emptied amount, 0 for the rows that keep their target, which deal no damage. One with damage on its way is refused.
 
@@ -936,20 +959,19 @@ These are supplied answers, recorded on the classes that carry them and listed h
   A projectile with no deflection, NoDeflect, passes untouched. These are refused:
 
   - one with a deflection behaviour of its own
-  - a second deflection of a Goblin Barrel
   - a body, a hop, a flight to a point without a stop at collisions on a row with a least distance, a box or a deflection radius
   - a timed homing on any other row but a hook's
   - a sweep
-  - a hook already pulling what it hooked
   - an impact spawning projectiles along the length (the Fire Wall's)
   - a chain other than a wave of Arrows
-  - a Goblin Barrel the search would send at a king tower
   - one without a root owner that is spell-like (a bomb whose area effect has left) or has an action on reaching its target
   - a deflection past MAX_DEFLECTION_TIMES
 
   A projectile without a root owner, its shooter gone (a Witch's or a Little Prince's shot, a fallen princess tower's arrow), is not sent back. The parent takes its damage, it is turned at its start with no target for the parent's side, and its flight ends there. So it leaves at the next cleanup without an impact on its target.
 
   A hook on its way to its target, the Fisherman's, is not turned either. The parent takes its damage (it has none) and the hook's flight ends where it is, still its owner's, for his side and aimed at its target, uncounted as a deflection. So it leaves at the next cleanup without hooking anything, and its action on reaching its target, if it had one, is scheduled.
+
+  A hook already pulling a troop it hooked ends the same way and leaves at that step's cleanup (fisherman-hooked-deflect-v1). Its end lets go of neither the troop nor the Fisherman. On the next step the troop, with nothing to follow, stands where the hook left it, and the Fisherman, no longer held by his hook, goes on. A hook standing at a building while it drags the Fisherman is never measured against a Deflect: its step only moves the Fisherman, and the drag goes on.
 
   The evolved Bomber's bouncing bomb is a chain. Each impact spawns the next bounce, one link shorter, and every launch, a deflection's relaunch included, counts the links from the row's spawn chain again.
 
@@ -958,7 +980,7 @@ These are supplied answers, recorded on the classes that carry them and listed h
 
   A spell-like projectile, whose only deflection behaviour is UseSpellsTowerDamageMul (a Fireball, a Rocket, a Snowball), cast with no target, is sent at a point with no target, for the deflector's side: the position of the crown tower of the caster's side nearest the area effect, a princess tower or the king tower alike (the Royal Chef's king tower too), among those the projectile has not hit and the shared validator lets it reach, the first in the live list on a tie. With none it goes back at its root owner. So a spell turned nearer the caster's king tower than any princess tower of his still standing lands on the king tower.
 
-  A cast Goblin Barrel (the evolved one and its decoy too) has its king tower as its root and neither a target nor a deflection behaviour. It is sent as a cast spell is, with no target, at the crown tower of the caster's side nearest the area effect, for the deflector's side, so its impact there makes its Goblins for that side.
+  A cast Goblin Barrel (the evolved one and its decoy too) has its king tower as its root and neither a target nor a deflection behaviour. It is sent as a cast spell is, with no target, at the crown tower of the caster's side nearest the area effect, a princess tower or the king tower alike (the Royal Chef's king tower too), for the deflector's side, so its impact there makes its Goblins for that side. So a barrel turned nearer the caster's king tower than any princess tower of his still standing lands its Goblins by the king tower (barrel-king-deflect-v1). Turned, its root is the Monk that turned it: an enemy Deflect that meets it again sends it back at that Monk, as from any root, for the second Monk's side, so it lands on that Monk and its Goblins are the second Monk's side's. A third turn, past MAX_DEFLECTION_TIMES, ends its flight: it lands nowhere and makes no Goblins (goblin-barrel-redeflect-v1). Once that Monk has left, the barrel has no root owner: an enemy Deflect that meets it then turns it at its start, where the first Monk turned it, for the second Monk's side, and ends its flight, so it lands nowhere and makes no Goblins (goblin-barrel-rootless-redeflect-v1).
 
   A king tower's own shot whose target has left in its flight has the king tower as its root and no target too. It is sent the same way, with no target, at the crown tower of the king's side nearest the area effect, the king tower itself when it is the nearest, for the deflector's side, and lands on nothing there (king-shot-deflect-captured-v1). With a target still set it goes back at the king, as above.
 
@@ -1029,6 +1051,12 @@ These are supplied answers, recorded on the classes that carry them and listed h
 
   Any other effect of an ability - a buff over a radius, a morph, a deploy time for the character it leaves, or a buff kept while it is pending - is refused as the ability is requested. So are a cast with no countdowns and a lane switch for a row that stays visible as it routes across.
 
+  Three more shapes of an ability row are refused, as no row of the tables has them and no reference holds what the game does with them (`BattleAbilityTest`, which also checks that no ability a unit of the tables names reaches them):
+
+  - an ability with none of the effects the gate counts and no dash, refused as it is requested; run on, the battle would never open its gate and the request would wait for good
+  - a cast time with no trigger delay, refused as the cast starts; run on, the battle would step the trigger delay past zero on the cast's first visit, so the effect would never fire
+  - a trigger delay longer than the cast time, refused as the cast starts; run on, the battle would end the cast before its effect fired, leave the ability pending again and cast it again, over and over
+
 - A friend collector, the Giant Buffer's, asks the battle's target locks for its nearest friends that its filter passes, as the object query answers them from the index. The priority is the squared distance flipped against the largest int.
 
   Its filter is read as any game object filter is, its list of rows to exclude among its tests, so the friends of an excluded row are passed over (`BattleAbilityTest`). A filter row the tables do not hold is refused as the collector is built, naming the row. The game's loader reads such a name as no filter, whose query lists nothing, but the game's own data may define the row outside the files the tables are made from: the Rune Giant's collector names `friendly_troops_for_rune_giant`, which the 16.635.3 tables do not hold, so a battle with a Rune Giant is refused on them.
@@ -1043,7 +1071,7 @@ These are supplied answers, recorded on the classes that carry them and listed h
   - the end of each landed single-target attack, which counts it and at the count runs its action
   - the landing of a dash, as the Bandit's and the Boss Bandit's: its damage passes the hook as one that is not a crown tower's, and its end counts as an attack's end, whether or not its hit landed (`BattleEnchantedDashTest`)
 
-  A projectile the unit registers on that hit carries a copy of the buff to its impact. The enemy-target visual the buff hands a landed hit to only shows it and is not modelled. A unit whose attack sequence is damage entries alone, as the Inferno Dragon's ramp, takes the buff on its direct hits: every third landed hit gains the added damage, the ramp's stages unchanged. A unit whose entries launch its projectiles, as the Little Prince's, gives copies to the completing hit's projectiles as a row's launch does, and the hit is counted. An entry that runs an action in place of the hit, as the reworked Three Musketeers' bayonet, is neither counted nor enchanted, and the damage its action deals reaches no hook of the buff (`BattleEnchantedSequenceTest`). An entry's first projectile, as the evolved Princess's, gets a copy as the others do, and a hit whose entry names its own attack action, as the hero Electro Wizard's ability entry, is counted as any other. A projectile carrying a copy keeps it when it is deflected: the deflector's parent, the Monk, takes the added damage on its hit, and the turned projectile lands on its shooter with the added damage again, after the deflected share, at the giver's level, the count untouched. A unit whose row attaches its children, as the Goblin Giant's spear goblins, the Ram Rider and the hero Ice Wizard's cube, gives each child still in the battle a run of its own as its run starts: listed on the child past the singleton walk and started with the same cause, so with the same giver, it counts and enchants the child's hits and ends after the giver leaves, whatever becomes of the unit's run (`BattleEnchantedRidersTest`). No shipped child's hit gains damage from it: the row's multiplier is 0 for the spear goblins' and the Ram Rider's projectiles, and the cube deals none. A start in the run pass that would hand a run on to a child that pass has already stepped, which the game steps at once, and the Berserker's sequence step are refused, and so is a walk back that meets an area effect, which the game follows to the area effect's parent, or ends on one, which the game keeps as the giver by its id and rarity (`BattleEnchantAreaCauseTest`); no shipped row starts the buff from an area effect or from a projectile one launched.
+  A projectile the unit registers on that hit carries a copy of the buff to its impact. The enemy-target visual the buff hands a landed hit to only shows it and is not modelled. A unit whose attack sequence is damage entries alone, as the Inferno Dragon's ramp, takes the buff on its direct hits: every third landed hit gains the added damage, the ramp's stages unchanged. A unit whose entries launch its projectiles, as the Little Prince's, gives copies to the completing hit's projectiles as a row's launch does, and the hit is counted. An entry that runs an action in place of the hit, as the reworked Three Musketeers' bayonet, is neither counted nor enchanted, and the damage its action deals reaches no hook of the buff (`BattleEnchantedSequenceTest`). An entry's first projectile, as the evolved Princess's, gets a copy as the others do, and a hit whose entry names its own attack action, as the hero Electro Wizard's ability entry, is counted as any other. A projectile carrying a copy keeps it when it is deflected: the deflector's parent, the Monk, takes the added damage on its hit, and the turned projectile lands on its shooter with the added damage again, after the deflected share, at the giver's level, the count untouched. A unit whose row attaches its children, as the Goblin Giant's spear goblins, the Ram Rider and the hero Ice Wizard's cube, gives each child still in the battle a run of its own as its run starts: listed on the child past the singleton walk and started with the same cause, so with the same giver, it counts and enchants the child's hits and ends after the giver leaves, whatever becomes of the unit's run (`BattleEnchantedRidersTest`). No shipped child's hit gains damage from it: the row's multiplier is 0 for the spear goblins' and the Ram Rider's projectiles, and the cube deals none. A unit whose row name holds "Berserker", the Berserker and its hero form among them, has its attack sequence index set to 2 on the attack that leaves the count one short, through the same store as its starting action's, so the completing hit lands with its third entry and the starting action's next notice takes the index back to 0; nothing else happens on that attack, whatever the unit (`BattleEnchantedBerserkerTest`, giantbuffer-berserker-v1). The Berserker's entries are equal, so the index shows in no hit. A start in the run pass that would hand a run on to a child that pass has already stepped, which the game steps at once, is refused, and so is a walk back that meets an area effect, which the game follows to the area effect's parent, or ends on one, which the game keeps as the giver by its id and rarity (`BattleEnchantAreaCauseTest`); no shipped row starts the buff from an area effect or from a projectile one launched.
 
   A singleton row found running re-triggers by its name, whichever entity's tree built it.
 
@@ -1077,6 +1105,8 @@ These are supplied answers, recorded on the classes that carry them and listed h
   The cause is the attacker's own holder, where the game hands the hook a copy of the attacker made at the kill. A hook reads no more of it than its presence and its row, which the copy shares.
 
   A buff's damage over time is dealt with the buff's source as the attacker, as the instance held it when the hit was queued, for the side the buff was applied for. The source is what killed the carrier, the cause of its killed action and the one whose killer's hook hears the kill. A hit that lands and does not kill reaches the source's reference drop as any other hit does. The Boss Bandit's check of its killer finds a Poison, a Tornado or a projectile, which match no name.
+
+  Where the source would do more to the hit in the game, the hit is refused: a character source whose buffs scale its hits or that has a BuffOnDamage, a projectile source that a character shot, or one with an after-damage TargetBuff. A projectile source that a tower shot is refused too, as whether the game credits a tower shooter with the hit is not established (`BattleBuffHitSourceTest`).
 
   A death with a killing side and no attacker is handed in the game a cause that carries the side alone and no object, which the battle does not hold. Such a death is the damage of a buff applied with no source or whose source has left the battle, which the buff then forgets, or a hit of the evolved Dart Goblin's poison run.
 
@@ -1160,7 +1190,7 @@ These are supplied answers, recorded on the classes that carry them and listed h
 
   A unit whose row pushes or runs an action as its shield breaks, hiding, a buff at a share of its hit points, elixir, a spawner's launches, its second and third characters or its push is refused as it is created.
 
-  A buff scales the spawner's step as it does the speed. The flag that holds a spawner's timer, and the hit-points visit's dedupe expiry and shield tag, are not modelled. A spawned champion is handed over to its side's champion controllers, which do nothing with it, as no ability is modelled.
+  A buff scales the spawner's step as it does the speed. The flag that holds a spawner's timer, and the hit-points visit's dedupe expiry and shield tag, are not modelled. A spawned champion is handed over to its side's champion slots: the slot that follows its row follows the spawned unit's play; else an empty slot, the first before the second, takes its row; else a slot that allows another champion and follows the earlier of the two plays is given it; with none, no slot follows it. A slot that follows a spawned champion runs its ability as for a played one, by its player's command naming the unit: the hero Goblins' banner, which the last goblin's death leaves, and the hero Barbarian Barrel's barbarian, which its rolling barrel lets out, are used so.
 
   A row untargetable when spawned starts every unit of it with a spawned child's immunity, whatever makes it. The Phoenix's egg refuses every character that asks for it until its sixth state visit, while a spell's area or impact still reaches it.
 
@@ -1176,7 +1206,7 @@ These are supplied answers, recorded on the classes that carry them and listed h
 
   It takes ZapFreeze for 500 ms at the Giant's level on every reflected hit, so its combat gate drops its reference that tick and its attack timer stands still until the stun ends.
 
-  The reflected damage, 192 at level 11, or 128 against a crown tower, comes once per attack. That is keyed by the attack count, raised by every hit not cancelled for distance, and the id of the one struck, the parent for a rider's shot, listed on the Giant and never cleared. So the shots of a Goblin Giant's Spear Goblins or the Ram Rider's bola deal the damage once until the parent attacks itself.
+  The reflected damage, 192 at level 11, or 128 against a crown tower, comes once per attack. That is keyed by an attack count, raised by every hit not cancelled for distance, and an id, listed on the Giant and never cleared. On client 17.456 the key is the source's, taken before the swap to the parent: each shot of a Goblin Giant's Spear Goblins or of the Ram Rider's bola is its rider's own attack and deals the damage to the parent. On client 16.635.13 (data version 16.635.8) the key is the one struck's, the parent for a rider's shot, so those shots deal the damage once until the parent attacks itself.
 
   The damage is not dealt inside the hit but appended to the damage queue, which the drain reads again after every hit. So it lands in the same drain after every hit queued before it (an arrow or a shot that lands on the attacker that step meets its shield first), and the attacker it kills dies there. It is dealt through the damage entry with the Giant as the attacker and the battle's holds and the hidden test lifted.
 
@@ -1229,7 +1259,7 @@ These are supplied answers, recorded on the classes that carry them and listed h
 
   Leaving 14 to attack switches the movement component on.
 
-  A hook whose owner has left or has its targeting switched off ends where it is, with no impact. One whose target left arrives at once where the target stood.
+  A hook whose owner has left or has its targeting switched off ends where it is, with no impact. So does one whose target left or that lost its target, a Mighty Miner it was aimed at starting across included.
 
   A hook arriving at a dashing troop that the untouchable test passes by (a dash under a row with a dash immunity, the immunity left after one, a tunnel or a parent) does not hook it. Its arrival is an ordinary one, at its aim, with its impact. A dashing troop the test does not pass by is hooked.
 
@@ -1239,12 +1269,11 @@ These are supplied answers, recorded on the classes that carry them and listed h
 
   A unit a Clone reaches while pulled leaves 12 or 13 for the clone state 8 as it leaves them for any state, but with no standing test: it stays where the hook had it, on the river too, and its move apart starts from there. A troop set up so no longer follows the hook, which flies on toward its aim and, arriving, is let go and impacts, asking no state of anyone; the Fisherman in 14 goes on as the hook leaves. A Fisherman cloned in 13 has his targeting switched off by the setup's combat gate, so the hook's next step finds its owner lost and ends it where it stands, with no flight back and no impact.
 
-  A hook arriving at a target someone else holds a lock on, on channel 0 (a capture, the Boss Bandit's or a rerolling Barbarian's lock on itself), does not hook it either. It makes an ordinary arrival, at its aim, with its impact. The lock is asked again on each step and only the arrival's answer counts.
+  A hook arriving at a target someone else holds a lock on, on channel 0 (a capture, the Boss Bandit's or a rerolling Barbarian's lock on itself), does not hook it either. It makes an ordinary arrival, at its aim, with its impact. The lock is asked again on each step and only the arrival's answer counts: a hook arriving after a lock it met during its flight is gone (an evolved Goblin Cage that held the troop leaving the battle) hooks it as any other.
 
-  Refused:
+  A pulled troop someone else then holds (an evolved Goblin Cage claiming it on the step the hook takes it) is let go at once. On its next step the hook finds the lock: the troop no longer follows it, the hook is released and leaves the battle, and nothing asks a state of anyone. The troop's own state visit, later in that step and with nothing to follow, has it stand; the Fisherman stays in his waiting state until he starts an attack. The recorded reference battles `hook-locked-edges-v1/hook_after_lock_t1162` and `hook_after_lock_t1163` hold the first, `hooked_pulled_held_t1249` and `hooked_pulled_held_t1250` the second.
 
-  - a hook arriving after a lock it met during its flight is gone
-  - a pulled target someone else then holds (the hook lets it go at once)
+  A let-go on the step the hook arrives back (the claim on the step the hook takes a troop pulled for one step only) is the same let-go, and the arrival that follows is an ordinary one, as at a troop held when the hook reaches it: released again, which changes nothing, the hook lands at its aim and impacts. Where the hook lands shows in no battle: it leaves the battle at the end of that step and its impact is on its target. The troop stands and the Fisherman waits until he starts an attack. The recorded reference battles `hook-letgo-arrival-v1/hook_letgo_at_arrival_a1` and `hook_letgo_at_arrival_a2` hold it, a Mini P.E.K.K.A pulled from next to the Fisherman.
 
   A row with a MorphCharacter, which the hook's leaving would morph back into, is refused with its row.
 
@@ -1342,6 +1371,8 @@ These are supplied answers, recorded on the classes that carry them and listed h
 
   The projectile is the source, and the buff is applied at its level for the row's buff time plus its increase for each step of that level. Only the sparing of the launcher's own side is held by no run.
 
+  A projectile of a group, a wave of Arrows or a volley its launcher links into one (the Hunter's and the Princess's), whose row applies its target buff before its damage on a circle is refused. The game bounds that buff by the group's circle and keeps the objects it reached in a list of the group's, so a later projectile of the group buffs none of them again; the buff pass here reads neither. No shipped projectile of a group applies its buff before its damage (`BattleProjectileGroupBuffTest`).
+
   A projectile without a radius buffs its one target, after its damage or before it when the row says so, with no alive test. A target riding or dashing under a dash immunity gets nothing unless the row applies it even then. The lingering immunity after a dash does not count.
 
   A buff applied before the damage is on the target when the damage kills it, so its death sees it. As the death slot runs, after the dying object's own area effect and before its death damage, each listed instance with a death spawn makes its characters, unless the dying object is a building. They are made:
@@ -1362,6 +1393,8 @@ These are supplied answers, recorded on the classes that carry them and listed h
   A cast is the king's count of card plays before the play. The play stamps it on its units, its spell's area effect and its projectiles, and every object hands it on to the objects it makes. So a cast-specific row refreshes only an instance a source of the same cast listed, and each new instance keeps its source's cast. The side test is made first and decides alone when a row sets both. The counts are per king, so the same count from the other side matches too. A placement and a play outside a match each stand for a cast of their own, which no other object shares. A cast-specific row applied from a source whose cast is not carried is refused.
 
   It keeps the longer time and the higher level. Otherwise it lists a new instance at the level re-based on the buff's rarity.
+
+  On client 17.456 an application from a source sets the level another way. The instance keeps each source's latest application, found by the source (a shot by the unit that fired it, even after that unit has left), with its time and level, listed as the instance is listed and taken again at each refresh. Each visit takes 50 ms off each application's time and drops it at 0. After each application from a source the instance takes the highest level among the applications whose time is not 0. So a Witch Mother whose level an evolved Electro Giant's pulse lowered lowers her curse with her next shot, and its hog takes the lower level, unless another source's higher application is still running. An application with no source keeps the higher level, as on client 16.635.13 (data version 16.635.8), where every application does.
 
   Its visit, in the fourth component pass:
 
@@ -1464,6 +1497,8 @@ These are supplied answers, recorded on the classes that carry them and listed h
   - A flying row there would only wait the whole, which no recording holds: it is refused.
 
   A knock started on a unit in a jump, or dashing under a row with a jump height (a jumping Mega Knight), puts it down first, as a hook or a capture's completed drag does. It is put on the ground, asked to stand, which ends the jump or dash, and its route emptied. The knock then lifts it as any other.
+
+  A knock takes a Fisherman a hook on a building drags as any unit: neither its start nor its update tests that state, whether the knock starts as the hook drags him or is already running when the hook lands. The hook drags him on, on its own step, while the knock lifts him. The hero Giant's slap stuns him with its knock, which switches his targeting off, so the hook lets him go where he is on its next step and he stands under the rest of the knock (knock-following-building-v1). A knock's update that finds him still dragged with his targeting on (a knock with no stun, an uppercut running when the hook lands) is refused: no recording holds a drag of several steps under a knock.
 
   A unit dashing under a row with no jump height (a Golden Knight's chain dash) is not put down: the knock's own code tests no dash. So it is knocked as it dashes, its dash going on under the knock's tags and arc, and the push that came with the knock (the hero Giant's slap, the uppercut) carries it as it dashes.
 

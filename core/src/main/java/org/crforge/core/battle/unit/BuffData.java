@@ -24,6 +24,8 @@ import org.crforge.core.pathfinding.combat.RarityTable;
  * @param hitFrequency the time between two hits of its damage over time; 0 for none, below 0 for
  *     one hit on the first visit
  * @param damagePerSecond the damage over time at the first level, per second
+ * @param damage client 17's typed damage per hit, or null for none
+ * @param heal client 17's typed healing per hit, or null for none
  * @param crownTowerDamagePerHit a crown tower's damage per hit at the first level; 0 to use the
  *     percent
  * @param crownTowerDamagePercent how much more or less a crown tower takes, in percent
@@ -59,8 +61,8 @@ import org.crforge.core.pathfinding.combat.RarityTable;
  * @param otherBuffDeathSpawnAllowed true when it may be listed beside another buff with a death
  *     spawn that allows it too
  * @param invisible true when it makes its carrier invisible while it is listed
- * @param notCloned true when a clone of its carrier would not take a copy of it; a clone of a
- *     carrier is refused
+ * @param notCloned true when a clone of its carrier does not keep a copy of it: the copy is taken
+ *     off the clone as it is made
  * @param healPerSecond the heal over time at the first level, per second, dealt at its hit
  *     frequency
  * @param allowedOverHealPercent the share of its carrier's maximum, in percent, its heal may raise
@@ -113,6 +115,8 @@ public record BuffData(
     int spawnSpeedMultiplier,
     int hitFrequency,
     int damagePerSecond,
+    BuffDamage damage,
+    HealType heal,
     int crownTowerDamagePerHit,
     int crownTowerDamagePercent,
     int characterCrownTowerDamagePercent,

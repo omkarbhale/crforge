@@ -6,12 +6,15 @@
 
 package org.crforge.core.battle.replay;
 
+import static org.crforge.core.util.ValidationUtils.checkArgument;
+
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
@@ -105,6 +108,32 @@ public final class ScenarioWriter {
    *     why
    */
   public ScenarioPlan plan(Standard1v1Battle battle, int level, List<String> arenas) {
+    LadderMatch match = battle.getMatch();
+    List<int[]> levels = new ArrayList<>();
+    for (int side = 0; side < 2; side++) {
+      int[] same = new int[match == null ? 0 : match.side(side).deck().size()];
+      Arrays.fill(same, level);
+      levels.add(same);
+    }
+    return plan(battle, levels, arenas);
+  }
+
+  /**
+   * A battle played as a Ladder match, as a translated scenario, as {@link #plan(Standard1v1Battle,
+   * int, List)}, with each deck card no command plays at its own level.
+   *
+   * @param battle the battle, its match started
+   * @param unplayedLevels each side's levels by deck index, side 0 first, counted from 1: the level
+   *     of each deck card no command plays; a played card keeps the level its plays were given at
+   * @param arenas each side's arena, a row name of the arenas table
+   * @return the scenario, as {@link ReplayScenario#translate} would read it
+   * @throws IllegalArgumentException when a side has no arena named, or one that is no row of the
+   *     arenas table, or when a side's levels are not one per deck card
+   * @throws UnsupportedOperationException for a battle the version's replays cannot hold, naming
+   *     why
+   */
+  public ScenarioPlan plan(
+      Standard1v1Battle battle, List<int[]> unplayedLevels, List<String> arenas) {
     List<String> named = arenas(arenas);
     LadderMatch match = battle.getMatch();
     if (match == null) {
@@ -149,9 +178,17 @@ public final class ScenarioWriter {
       }
       levels[index] = command.level();
     }
-    for (int[] levels : deckLevels) {
-      for (int index = 0; index < levels.length; index++) {
-        levels[index] = levels[index] == 0 ? level : levels[index];
+    checkArgument(
+        unplayedLevels.size() == 2, () -> "two sides' levels, got " + unplayedLevels.size());
+    for (int side = 0; side < 2; side++) {
+      int[] played = deckLevels.get(side);
+      int[] unplayed = unplayedLevels.get(side);
+      int count = played.length;
+      checkArgument(
+          unplayed.length == count,
+          () -> "a side's levels are one per deck card, " + count + ", got " + unplayed.length);
+      for (int index = 0; index < count; index++) {
+        played[index] = played[index] == 0 ? unplayed[index] : played[index];
       }
     }
     List<ScenarioPlan.Play> plays = new ArrayList<>();
@@ -177,7 +214,9 @@ public final class ScenarioWriter {
         named,
         List.copyOf(battle.getPlayerDataChoices()),
         plays,
-        abilities);
+        abilities,
+        0,
+        List.of(match.excludedEvolutions(0), match.excludedEvolutions(1)));
   }
 
   /** A play's command with the packed item its client built. */
@@ -206,9 +245,16 @@ public final class ScenarioWriter {
                   + ": a Mirror whose item repeats nothing, which a replay's Mirror item cannot"
                   + " carry");
         }
+        int flags = slotFlags[deckIndex];
+        // A Mirror in the evolution slot carries its evolution field and its count plus 1, as any
+        // evolution slot card's item does.
+        int count = (flags & MatchSide.EVOLUTION_SLOT) != 0 ? built.count() + 1 : 0;
         item =
             (built.levelField() << ReplayScenario.ITEM_LEVEL_SHIFT)
                 | ((built.index() + 1) << ReplayScenario.ITEM_INDEX_SHIFT)
+                | (flags << ReplayScenario.ITEM_FLAGS_SHIFT)
+                | built.field()
+                | (count << ReplayScenario.ITEM_COUNT_SHIFT)
                 | (built.cost() << ReplayScenario.ITEM_COST_SHIFT);
         String name = built.repeats().name();
         repeats = new ScenarioPlan.Repeated(repeatedId(name), name);
@@ -311,8 +357,11 @@ public final class ScenarioWriter {
    * clients the simulator knows runs it.
    */
   private static String clientOf(String dataVersion) {
-    if (GameVersions.CLIENT_16_635_1_DATA.contains(dataVersion)) {
-      return GameVersions.CLIENT_16_635_1;
+    if (GameVersions.CLIENT_17_456_DATA.contains(dataVersion)) {
+      return GameVersions.CLIENT_17_456_261206;
+    }
+    if (GameVersions.CLIENT_16_635_13_DATA.contains(dataVersion)) {
+      return GameVersions.CLIENT_16_635_13;
     }
     if (GameVersions.CLIENT_16_402_17_DATA.contains(dataVersion)) {
       return GameVersions.CLIENT_16_402_17;
@@ -486,10 +535,23 @@ public final class ScenarioWriter {
   /**
    * The players' data: in a format that gives each side's king level there, one entry per side
    * holding it beside an emote list that lists none, as the game's replays give every entry its
-   * emote list (an entry without one is not an entry the game writes); otherwise one entry with no
-   * emotes listed per player's data, whose kings stand at the first level.
+   * emote list (an entry without one is not an entry the game writes), and after them the side's
+   * excluded evolutions by data id when it lists any; otherwise one entry with no emotes listed per
+   * player's data, whose kings stand at the first level.
    */
   private ArrayNode playerData(ScenarioPlan plan, ReplayFormat format) {
+    for (int side = 0; side < 2; side++) {
+      if (!plan.excludedEvolutions().get(side).isEmpty() && !format.excludedEvolutions()) {
+        throw new UnsupportedOperationException(
+            "side "
+                + side
+                + "'s excluded evolutions "
+                + plan.excludedEvolutions().get(side)
+                + ", where a replay of data version "
+                + tables.version()
+                + " lists none");
+      }
+    }
     for (int choices : plan.playerDataChoices()) {
       if (choices != ReplayScenario.NO_EMOTES_CHOICES) {
         throw new UnsupportedOperationException(
@@ -511,10 +573,16 @@ public final class ScenarioWriter {
       for (int side = 0; side < 2; side++) {
         // The entry with no emotes listed, its king level written beside its emotes.
         ObjectNode entry = (ObjectNode) json(ReplayScenario.NO_EMOTES);
-        entries
-            .addObject()
-            .put(ReplayFormat.KING_LEVEL_FIELD, plan.towers().get(side).kingLevel())
-            .setAll(entry);
+        ObjectNode written =
+            entries
+                .addObject()
+                .put(ReplayFormat.KING_LEVEL_FIELD, plan.towers().get(side).kingLevel())
+                .setAll(entry);
+        List<String> excluded = plan.excludedEvolutions().get(side);
+        if (!excluded.isEmpty()) {
+          ArrayNode listed = written.putArray(ReplayFormat.EXCLUDED_EVOLUTIONS_FIELD);
+          excluded.forEach(row -> listed.add(repeatedId(row)));
+        }
       }
       return entries;
     }
@@ -671,9 +739,9 @@ public final class ScenarioWriter {
     return id(table, table.row(row));
   }
 
-  /** A row's data id: its table's id times a million plus its index. */
+  /** A row's replay ID, retaining stable location IDs across table changes. */
   private static int id(GameTable table, GameRow row) {
-    return Integer.parseInt(table.id()) * ReplayScenario.IDS_PER_TABLE + row.index();
+    return ReplayDataIds.of(table, row);
   }
 
   /** Writes pinned fields, each its one value. */

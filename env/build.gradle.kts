@@ -44,6 +44,14 @@ application {
 // memory (about 27 kilobytes a row since schema version 3), more than the default test heap.
 tasks.test { maxHeapSize = "2g" }
 
+// The committed snapshot of the field registry's metadata (Fields, FieldsTest), shared with the
+// Python tests: an input of the tests, so a change of it runs them again.
+val fieldsSnapshot = rootProject.file("python/tests/data/fields_v1.json")
+tasks.test {
+    inputs.file(fieldsSnapshot)
+    systemProperty("crforge.fieldsSnapshot", fieldsSnapshot.absolutePath)
+}
+
 // The benchmarks are compiled with every check, so they keep compiling as the environment moves.
 tasks.check { dependsOn(tasks.named(jmh.classesTaskName)) }
 
@@ -69,5 +77,20 @@ tasks.register<JavaExec>("envBenchmark") {
     val results = layout.buildDirectory.file("jmh/results.json").get().asFile
     args("-prof", "gc", "-rf", "json", "-rff", results.absolutePath)
     doFirst { results.parentFile.mkdirs() }
+    outputs.upToDateWhen { false }
+}
+
+// Counts what a fork of a Ladder battle copies, by kind and by class (docs/performance/fork.md).
+// --args gives the ticks to count at, for example --args="1500".
+tasks.register<JavaExec>("forkCensus") {
+    description = "Counts the objects a fork of a Ladder battle copies (docs/performance/fork.md)."
+    group = "verification"
+    classpath = jmh.runtimeClasspath
+    mainClass.set("org.crforge.env.ForkCensus")
+    dependsOn(":tables:dataVersionTables")
+    systemProperty(
+        "crforge.gameTables",
+        "${rootProject.extra["crforge.builtTablesRoot"]}/${rootProject.extra["crforge.dataVersion"]}",
+    )
     outputs.upToDateWhen { false }
 }

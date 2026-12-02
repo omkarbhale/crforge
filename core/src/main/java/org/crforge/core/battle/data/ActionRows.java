@@ -459,7 +459,7 @@ public final class ActionRows {
                   "HideActions",
                   "SpawnCharacterDeployTime",
                   "SpawnCharaterRadius")),
-          Map.entry("ActionHeal", Set.of("Value", "MaxOverHealPercent")),
+          Map.entry("ActionHeal", Set.of("Value", "MaxOverHealPercent", "BaseValue", "HealData")),
           Map.entry("ActionKill", Set.of("OnKillAction")),
           Map.entry(
               "ActionSetAttackSequenceIndex",
@@ -818,6 +818,8 @@ public final class ActionRows {
                   "ReturnOnTargetDeath",
                   "ReturnDelay",
                   "ReturnWarpAction",
+                  "ReturnRequiresLock",
+                  "DelayReturnIfMoveDisabled",
                   "WarpWindowActiveKey",
                   "WarpWindowOriginXKey",
                   "WarpWindowOriginYKey",
@@ -947,6 +949,8 @@ public final class ActionRows {
                   "PrefabAsset",
                   "OffsetZ",
                   "TargetOffsetZ",
+                  // 17.456's effect action passes this only to the view.
+                  "AttachToProjectileTarget",
                   "PauseIfTrue")),
           // The Goblin Hut's life state: its spawns, their point and child, the filter its finder
           // asks, the actions it runs on its owner, and the tag only the owner's effect rows read.
@@ -1601,8 +1605,7 @@ public final class ActionRows {
             case "ActionRunActionAtHealth" ->
                 new RunActionAtHealth(
                     shared, ints(f, "HealthPercentages"), actions(f.get("Actions")));
-            case "ActionHeal" ->
-                new Heal(shared, expression(f.get("Value")), integer(f, "MaxOverHealPercent"));
+            case "ActionHeal" -> heal(name, shared, f);
             case "ActionKill" -> new Kill(shared, action(f.get("OnKillAction")));
             case "ActionSetAttackSequenceIndex" ->
                 new SetAttackSequenceIndex(
@@ -2562,7 +2565,7 @@ public final class ActionRows {
               .continuousPushBack(bool(f, "ContinuosPushBack"))
               .distanceProportionalPush(bool(f, "DistanceProportinalPush"))
               .pushBackDamage(pushBackDamage(name, f))
-              .noCounter(pushBackNoCounter(name, f))
+              .noCounter(pushBackNoCounter(f))
               .pushToSide(bool(f, "PushToSide"))
               .pushRadiusDirectionalOffset(integer(f, "PushRadiusDirectionalOffset"))
               .gameObjectFilter(records.filter(f.get("GameObjectFilter").asText()))
@@ -2573,57 +2576,40 @@ public final class ActionRows {
     /**
      * A carried push's damage at the first level: the whole number the data of game client
      * 16.402.17 writes, or the BaseDamage (0 when left out) of the inline damage type the data of
-     * client 16.635.1 writes. Refused: a damage type named by row, an inline type with a field
-     * other than BaseDamage and Flags, or with a flag other than NoCounter, whose effect on the
-     * push's hit is not traced.
+     * client 16.635.1 writes, read by the one damage type reader. Refused: a damage type named by
+     * row, an inline type with a field other than BaseDamage and Flags, or with a flag other than
+     * NoCounter, whose effect on the push's hit is not traced.
      */
-    private static int pushBackDamage(String name, JsonNode f) {
-      JsonNode value = f.get("PushBackDamage");
-      if (value == null || !value.isObject()) {
-        if (value != null && value.isTextual() && !value.asText().isEmpty()) {
-          throw new UnsupportedOperationException(
-              name + " names the damage type row " + value.asText() + ", which is not modelled");
-        }
+    private int pushBackDamage(String name, JsonNode f) {
+      DamageTypeRow type = records.damageType(f.get("PushBackDamage"));
+      if (type != null && type.named()) {
+        throw new UnsupportedOperationException(
+            name + " names the damage type row " + type.name() + ", which is not modelled");
+      }
+      if (type == null || type.form() != DamageTypeRow.Form.INLINE) {
         return integer(f, "PushBackDamage");
       }
-      for (Iterator<String> it = value.fieldNames(); it.hasNext(); ) {
-        String field = it.next();
+      for (String field : type.fields()) {
         if (!field.equals("BaseDamage") && !field.equals("Flags")) {
           throw new UnsupportedOperationException(
               name + " sets " + field + " in its PushBackDamage, which is not modelled");
         }
       }
-      for (String flag : pushBackFlags(value)) {
+      for (String flag : type.flags()) {
         if (!flag.equals("NoCounter")) {
           throw new UnsupportedOperationException(
               name + " sets the damage flag " + flag + " on its push, which is not modelled");
         }
       }
-      return integer(value, "BaseDamage", 0);
+      return type.baseDamage();
     }
 
     /** Whether a carried push's inline damage type is flagged NoCounter. */
-    private static boolean pushBackNoCounter(String name, JsonNode f) {
-      JsonNode value = f.get("PushBackDamage");
-      return value != null && value.isObject() && pushBackFlags(value).contains("NoCounter");
-    }
-
-    /** The flags of an inline damage type, written as one comma-separated text or as a list. */
-    private static Set<String> pushBackFlags(JsonNode type) {
-      JsonNode written = type.get("Flags");
-      List<String> names = new ArrayList<>();
-      if (written != null && written.isArray()) {
-        written.forEach(flag -> names.add(flag.asText()));
-      } else if (written != null && !written.isNull()) {
-        names.addAll(List.of(written.asText().split(",")));
-      }
-      Set<String> flags = new HashSet<>();
-      for (String flag : names) {
-        if (!flag.isBlank()) {
-          flags.add(flag.trim());
-        }
-      }
-      return flags;
+    private boolean pushBackNoCounter(JsonNode f) {
+      DamageTypeRow type = records.damageType(f.get("PushBackDamage"));
+      return type != null
+          && type.form() == DamageTypeRow.Form.INLINE
+          && type.flags().contains("NoCounter");
     }
 
     /**
@@ -2781,6 +2767,17 @@ public final class ActionRows {
               .build());
     }
 
+    /** Client 17 queues a typed heal; earlier clients heal immediately from Value. */
+    private Heal heal(String name, ActionRow shared, JsonNode f) {
+      if (!GameVersions.CLIENT_17_456_DATA.contains(tables.version())) {
+        refuseShared(name, f, "BaseValue", "HealData");
+        return new Heal(shared, expression(f.get("Value")), integer(f, "MaxOverHealPercent"));
+      }
+      refuseShared(name, f, "Value", "MaxOverHealPercent");
+      var type = HealTypeRecords.read(f.get("HealData"), name);
+      return new Heal(shared, expression(f.get("BaseValue")), type);
+    }
+
     /**
      * A capture's columns. Its four actions are built here, so a row the battle cannot take is
      * refused as the capture is built, and each is built again on what it runs on as it is
@@ -2788,7 +2785,23 @@ public final class ActionRows {
      * Refused: a row without a filter, and the shared columns its run does not read.
      */
     private CaptureCharacter captureCharacter(String name, ActionRow shared, JsonNode f) {
-      refuseUnread(name, f, true);
+      if (GameVersions.CLIENT_17_456_DATA.contains(tables.version())) {
+        // The 17.456 Snowball starts its rolling action through the holder's immediate next
+        // chain, which ActionHolder already schedules alongside the capture.
+        refuseShared(
+            name,
+            f,
+            "NextActionWait",
+            "ActionPausedIfTrue",
+            "ForceStopIfTrue",
+            "ActionDelay",
+            "UpdatePhase",
+            "GameTagsToSet",
+            "ExecuteIfTrue",
+            "Singleton");
+      } else {
+        refuseUnread(name, f, true);
+      }
       if (!sets(f, "TargetFilter")) {
         throw new UnsupportedOperationException(
             name + " captures without TargetFilter, which is not modelled");
@@ -3616,6 +3629,14 @@ public final class ActionRows {
               .returnOnTargetDeath(bool(f, "ReturnOnTargetDeath"))
               .returnDelayMs(integer(f, "ReturnDelay"))
               .returnWarpRow(rowName(f.get("ReturnWarpAction")))
+              .returnRequiresLock(
+                  f.has("ReturnRequiresLock")
+                      ? bool(f, "ReturnRequiresLock")
+                      : GameVersions.CLIENT_17_456_DATA.contains(tables.version()))
+              .delayReturnIfMoveDisabled(
+                  f.has("DelayReturnIfMoveDisabled")
+                      ? bool(f, "DelayReturnIfMoveDisabled")
+                      : GameVersions.CLIENT_17_456_DATA.contains(tables.version()))
               .activeKey(
                   ActionContext.key(
                       text(f, "WarpWindowActiveKey", MegaMinionHeroAbility.DEFAULT_ACTIVE_KEY)))
@@ -3712,13 +3733,13 @@ public final class ActionRows {
      * An area-effect spawn row's columns: the area effect, whether the owner is the source, the two
      * offsets and, for the location class, its two position expressions, which give the point in
      * place of the owner's, and UseDeploy and the two target expressions, which the area-effect
-     * branch does not read (the target expressions only aim a projectile); for the plain class, the
-     * action run on the area effect it spawns and whether that action shares the context. A
-     * location row that sets no position column at all spawns at the owner's point, as the plain
-     * class does: the location's x and y fall through the absolute, relative, expression and
-     * mirrored columns to the owner's own. A location row with only one expression, a row that sets
-     * any other spawn column, writes its area effect inline, or names one whose row sets a column
-     * not modelled is refused.
+     * branch does not read (the target expressions only aim a projectile); for either class, the
+     * action run on the area effect it spawns and whether that action shares the context, which the
+     * shared perform reads alike for the two classes. A location row that sets no position column
+     * at all spawns at the owner's point, as the plain class does: the location's x and y fall
+     * through the absolute, relative, expression and mirrored columns to the owner's own. A
+     * location row with only one expression, a row that sets any other spawn column, writes its
+     * area effect inline, or names one whose row sets a column not modelled is refused.
      */
     private SpawnAreaEffect spawnAreaEffect(
         String name, String type, ActionRow shared, JsonNode f) {
@@ -3757,7 +3778,9 @@ public final class ActionRows {
                   "YPositionExpression",
                   "UseDeploy",
                   "TargetExprX",
-                  "TargetExprY")
+                  "TargetExprY",
+                  "ActionToRunOnSpawned",
+                  "ShareContext")
               : Set.of(
                   "SpawnData",
                   "SpawnType",
@@ -3791,8 +3814,8 @@ public final class ActionRows {
           integer(f, "OffsetY"),
           location ? expression(f.get("XPositionExpression")) : null,
           location ? expression(f.get("YPositionExpression")) : null,
-          location ? null : rowName(f.get("ActionToRunOnSpawned")),
-          !location && bool(f, "ShareContext"));
+          rowName(f.get("ActionToRunOnSpawned")),
+          bool(f, "ShareContext"));
     }
 
     /**
@@ -3951,23 +3974,34 @@ public final class ActionRows {
       return row.build();
     }
 
-    /** A damage type row, its switches on unless the row turns them off. */
-    private DamageType damageType(JsonNode name) {
-      if (name == null || name.isNull() || name.asText().isEmpty()) {
+    /**
+     * A damage type row, read by the one damage type reader, with the actions it runs on the hit's
+     * source and target. The game's damage type class has no column for the switches - its columns
+     * are BaseDamage, TowerDamage, Effect, ActionOnTarget, ActionOnSource and Flags - so each is
+     * on, as the builder leaves it. Refused: a type written inline, a name the damage types table
+     * has no row of, and a value of another form.
+     */
+    private DamageType damageType(JsonNode written) {
+      DamageTypeRow type = records.damageType(written);
+      if (type == null) {
         return null;
       }
-      GameRow row = tables.table("damage_types").row(name.asText());
-      JsonNode actionOnSource = row.value("ActionOnSource");
-      JsonNode actionOnTarget = row.value("ActionOnTarget");
+      if (type.form() == DamageTypeRow.Form.UNKNOWN_ROW) {
+        throw new MistypedField(
+            "names the damage type "
+                + type.name()
+                + ", which the damage types table has no row of");
+      }
+      if (type.form() != DamageTypeRow.Form.NAMED) {
+        throw new MistypedField(
+            "names its damage type as "
+                + GameRow.shape(written)
+                + " where a damage types row's name is read");
+      }
       return DamageType.builder()
-          .name(row.name())
-          .enableLevelScaling(on(row, "EnableLevelScaling"))
-          .enableProtection(on(row, "EnableProtection"))
-          .enableDamageMultiplier(on(row, "EnableDamageMultiplier"))
-          .enableDamageOnHit(on(row, "EnableDamageOnHit"))
-          .acquireDamageId(on(row, "AcquireDamageId"))
-          .actionOnSource(action(actionOnSource))
-          .actionOnTarget(action(actionOnTarget))
+          .name(type.name())
+          .actionOnSource(action(type.actionOnSource()))
+          .actionOnTarget(action(type.actionOnTarget()))
           .build();
     }
 
@@ -4028,37 +4062,26 @@ public final class ActionRows {
     }
 
     /**
-     * A damage-taking row's inline damage: BaseDamage (0 when left out), TowerDamage (none when
-     * left out), its Flags (one comma-separated text or a list) and an Effect only the view shows.
-     * Refused: a damage that is not a table, a flag other than Reflected, NoScaling, NoProtection,
-     * NoAmplification and DamagesHidden, and any other field.
+     * A damage-taking row's inline damage, read by the one damage type reader: BaseDamage (0 when
+     * left out), TowerDamage (none when left out), its Flags (one comma-separated text or a list)
+     * and an Effect only the view shows. Refused: a damage that is not a table, a flag other than
+     * Reflected, NoScaling, NoProtection, NoAmplification and DamagesHidden, and any other field.
      */
     private TakeDamage.Damage takenDamage(String name, JsonNode value) {
-      if (value == null || !value.isObject()) {
+      DamageTypeRow type = records.damageType(value);
+      if (type == null || type.form() != DamageTypeRow.Form.INLINE) {
         throw new UnsupportedOperationException(
             name + " writes its Damage as other than a table, which is not modelled");
       }
-      Set<String> flags = new HashSet<>();
-      for (Iterator<String> it = value.fieldNames(); it.hasNext(); ) {
-        String field = it.next();
-        if (!Set.of("BaseDamage", "TowerDamage", "Flags", "Effect").contains(field)) {
+      for (String field : type.fields()) {
+        if (!Set.of("BaseDamage", "TowerDamage", "Flags", "Effect").contains(field)
+            && !(GameVersions.CLIENT_17_456_DATA.contains(tables.version())
+                && field.equals("BuildingDamage"))) {
           throw new UnsupportedOperationException(
               name + " sets " + field + " in its Damage, which is not modelled");
         }
       }
-      // The flags are written as one comma-separated text or as a list of names.
-      JsonNode written = value.get("Flags");
-      List<String> names = new ArrayList<>();
-      if (written != null && written.isArray()) {
-        written.forEach(flag -> names.add(flag.asText()));
-      } else if (written != null && !written.isNull()) {
-        names.addAll(List.of(text(value, "Flags", "").split(",")));
-      }
-      for (String flag : names) {
-        if (!flag.isBlank()) {
-          flags.add(flag.trim());
-        }
-      }
+      Set<String> flags = type.flags();
       for (String flag : flags) {
         if (!Set.of("Reflected", "NoScaling", "NoProtection", "NoAmplification", "DamagesHidden")
             .contains(flag)) {
@@ -4067,8 +4090,9 @@ public final class ActionRows {
         }
       }
       return new TakeDamage.Damage(
-          integer(value, "BaseDamage", 0),
-          integer(value, "TowerDamage", TakeDamage.NO_TOWER_DAMAGE),
+          type.baseDamage(),
+          type.towerDamage(TakeDamage.NO_TOWER_DAMAGE),
+          type.buildingDamage(-1),
           flags.contains("Reflected"),
           flags.contains("NoProtection"),
           flags.contains("NoAmplification"),
@@ -4373,11 +4397,5 @@ public final class ActionRows {
       }
     }
     return out;
-  }
-
-  /** A switch of a damage type row: on unless the row sets it off. */
-  private static boolean on(GameRow row, String column) {
-    JsonNode value = row.value(column);
-    return value == null || value.isNull() || value.asBoolean();
   }
 }

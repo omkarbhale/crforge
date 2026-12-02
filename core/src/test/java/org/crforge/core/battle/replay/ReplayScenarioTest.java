@@ -14,8 +14,10 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import java.util.List;
+import java.util.function.Consumer;
 import org.crforge.core.battle.data.GameRow;
 import org.crforge.core.battle.data.GameTables;
+import org.crforge.core.battle.data.GameVersions;
 import org.crforge.core.battle.unit.Standard1v1Battle;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
@@ -23,6 +25,83 @@ import org.junit.jupiter.api.Test;
 class ReplayScenarioTest {
 
   private static GameTables tables;
+
+  @Test
+  void acceptsOnlyTheQualifiedClient17PlayerSentinels() {
+    for (String name : List.of("rgptwhl", "rgptwhr")) {
+      ObjectNode scenario = fit(Scenarios.knight());
+      var entry = (ObjectNode) scenario.path("battle").path("hbd").get(0);
+      entry.put(name, -1);
+      var mapping = new ReplayScenario(tables);
+      if (GameVersions.CLIENT_17_456_DATA.contains(tables.version())) {
+        mapping.translate(scenario);
+        assertThat(mapping.mapping()).containsEntry("battle.hbd[0]." + name, "pinned: -1");
+        entry.put(name, 0);
+      }
+      assertThatThrownBy(() -> mapping.translate(scenario))
+          .isInstanceOf(UnsupportedScenarioException.class)
+          .hasMessageContaining("battle.hbd[0]." + name);
+    }
+  }
+
+  @Test
+  void readsTheClient17InputSummaryOfEachSide() {
+    ObjectNode scenario = fit(Scenarios.knight());
+    var mapping = new ReplayScenario(tables);
+    // Existing recordings and generated cases need not include the new recorder field.
+    mapping.translate(scenario);
+    ArrayNode summary = scenario.putArray("input_summary");
+    if (!GameVersions.CLIENT_17_456_DATA.contains(tables.version())) {
+      assertThatThrownBy(() -> mapping.translate(scenario))
+          .isInstanceOf(UnsupportedScenarioException.class)
+          .hasMessageContaining("input_summary");
+      return;
+    }
+    // Generated battles carry it empty.
+    mapping.translate(scenario);
+    // The game's replays carry one entry per player: its account, and had_any_drags or not.
+    summarize(summary, scenario, 0).put("had_any_drags", true);
+    summarize(summary, scenario, 1);
+    mapping.translate(scenario);
+    assertThat(mapping.mapping().get("input_summary")).startsWith("carried:");
+  }
+
+  @Test
+  void refusesAClient17InputSummaryItCannotRead() {
+    if (!GameVersions.CLIENT_17_456_DATA.contains(tables.version())) {
+      return;
+    }
+    ObjectNode scenario = fit(Scenarios.knight());
+    var mapping = new ReplayScenario(tables);
+    List<Consumer<ObjectNode>> cases =
+        List.of(
+            s -> summarize(s.putArray("input_summary"), s, 0).put("unmapped", 1),
+            s -> summarize(s.putArray("input_summary"), s, 0).put("had_any_drags", 1),
+            s -> summarize(s.putArray("input_summary"), s, 0).put("idLo", 12345),
+            s -> {
+              ArrayNode summary = s.putArray("input_summary");
+              summarize(summary, s, 1);
+              summarize(summary, s, 1);
+            },
+            s -> s.putArray("input_summary").add(1),
+            s -> s.putNull("input_summary"));
+    for (var change : cases) {
+      ObjectNode changed = scenario.deepCopy();
+      change.accept(changed);
+      assertThatThrownBy(() -> mapping.translate(changed), changed.get("input_summary").toString())
+          .isInstanceOf(UnsupportedScenarioException.class)
+          .hasMessageContaining("input_summary");
+    }
+  }
+
+  /** Adds an input summary entry naming a side's account, as the game's replays write it. */
+  private static ObjectNode summarize(ArrayNode summary, JsonNode scenario, int side) {
+    JsonNode avatar = scenario.path("battle").path("avatar" + side);
+    return summary
+        .addObject()
+        .put("idHi", avatar.path("accountID.hi").asInt(0))
+        .put("idLo", avatar.path("accountID.lo").asInt());
+  }
 
   @BeforeAll
   static void loadTables() {
@@ -544,6 +623,59 @@ class ReplayScenarioTest {
     assertThat(mirror.item()).isEqualTo(item(scenario, 4));
     // A play of any other card repeats nothing.
     assertThat(plan.plays().subList(0, 4)).allMatch(play -> play.repeats() == null);
+  }
+
+  @Test
+  void readsAMirrorInTheEvolutionSlotWithItsCount() {
+    // The Mirror, deck index 5 of side 0, in the evolution slot: its item carries the slot flags
+    // and its count plus 1, the count 0 before its first play.
+    ObjectNode scenario = fit(Scenarios.knightThenMirror());
+    ((ObjectNode) scenario.path("battle").path("deck0").path("sp").get(5)).put("el", 1);
+    putItem(scenario, 4, item(scenario, 4) | (1 << 7) | (1 << 19));
+    ScenarioPlan plan = new ReplayScenario(tables).translate(scenario);
+    assertThat(plan.plays().get(4).card()).isEqualTo("Mirror");
+    assertThat(plan.plays().get(4).item()).isEqualTo(item(scenario, 4));
+
+    // Without the count field the item is not one an evolution slot's Mirror carries.
+    ObjectNode noCount = fit(Scenarios.knightThenMirror());
+    ((ObjectNode) noCount.path("battle").path("deck0").path("sp").get(5)).put("el", 1);
+    putItem(noCount, 4, item(noCount, 4) | (1 << 19));
+    assertThatThrownBy(() -> new ReplayScenario(tables).translate(noCount))
+        .isInstanceOf(UnsupportedScenarioException.class)
+        .hasMessageContaining("packed item");
+  }
+
+  @Test
+  void readsAMirrorInTheHeroSlotWithTheHeroFormField() {
+    // The Mirror, deck index 5 of side 0, in the hero slot: its item carries the slot flags and
+    // the hero form field 2, and no count.
+    ObjectNode scenario = fit(Scenarios.knightThenMirror());
+    ((ObjectNode) scenario.path("battle").path("deck0").path("sp").get(5)).put("el", 2);
+    putItem(scenario, 4, item(scenario, 4) | 2 | (2 << 19));
+    ScenarioPlan plan = new ReplayScenario(tables).translate(scenario);
+    assertThat(plan.plays().get(4).card()).isEqualTo("Mirror");
+    assertThat(plan.plays().get(4).item()).isEqualTo(item(scenario, 4));
+
+    // Without the hero form field, or with a count field, the item is not one a hero slot's
+    // Mirror carries.
+    for (int extra : new int[] {0, 2 | (1 << 7)}) {
+      ObjectNode other = fit(Scenarios.knightThenMirror());
+      ((ObjectNode) other.path("battle").path("deck0").path("sp").get(5)).put("el", 2);
+      putItem(other, 4, item(other, 4) | extra | (2 << 19));
+      assertThatThrownBy(() -> new ReplayScenario(tables).translate(other))
+          .isInstanceOf(UnsupportedScenarioException.class)
+          .hasMessageContaining("packed item");
+    }
+
+    // The Mirror in both the evolution and the hero slot is refused.
+    ObjectNode both = fit(Scenarios.knightThenMirror());
+    ((ObjectNode) both.path("battle").path("deck0").path("sp").get(5)).put("el", 3);
+    putItem(both, 4, item(both, 4) | 2 | (1 << 7) | (3 << 19));
+    assertThatThrownBy(() -> new ReplayScenario(tables).translate(both))
+        .isInstanceOf(UnsupportedScenarioException.class)
+        .hasMessage(
+            "a Mirror in a slot that is both the evolution and the hero slot, whose item no"
+                + " reference holds: battle.deck0.sp[5].el=3");
   }
 
   @Test

@@ -22,6 +22,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.SplittableRandom;
+import java.util.TreeSet;
 import java.util.WeakHashMap;
 import org.crforge.core.battle.Battle;
 import org.crforge.core.battle.BattleEntity;
@@ -41,6 +42,7 @@ import org.crforge.core.battle.match.Timeline;
 import org.crforge.core.battle.match.VariantItem;
 import org.crforge.core.battle.projectile.ProjectileEntity;
 import org.crforge.core.battle.replay.ReplayBattle;
+import org.crforge.core.battle.replay.ReplayScenario;
 import org.crforge.core.battle.replay.ScenarioPlan;
 import org.crforge.core.battle.replay.ScenarioWriter;
 import org.crforge.core.battle.unit.AbilityCommand;
@@ -85,8 +87,10 @@ import org.crforge.env.EnvFault.CoreFailure;
  * is moved to the tile the placement search finds. A champion slot's ability action is open when
  * the client's try of an ability command naming the slot's unit passes ({@link
  * PlayerCommands#tryAbility}); the unit is the one of the play the slot follows whose row names the
- * champion's ability, by the name the battle gave it. A play or ability command the mask let
- * through may still be refused at its run, as a player's can, and the seat is shown so.
+ * champion's ability, or, for a champion an action spawned, the live character the slot follows
+ * ({@link PlayerCommands#championUnit}), named by its game object id as the game's command names
+ * it. A play or ability command the mask let through may still be refused at its run, as a player's
+ * can, and the seat is shown so.
  *
  * <p>An action the mask closed, out of range, or refused at its giving is taken as a wait and
  * counted as illegal, with its refusal code in the seat's header. A giving the battle core refuses
@@ -99,6 +103,18 @@ import org.crforge.env.EnvFault.CoreFailure;
  * decisions, counted from 0, side 1 on odd ones.
  */
 public final class LadderEnv extends BufferedEnv {
+
+  /** The table of the tower selections, the support cards a side setup names. */
+  private static final String SUPPORT_CARDS = "support_cards";
+
+  /** The table of the support cards' rarities, whose levels bound a setup's princess towers. */
+  private static final String SUPPORT_RARITIES = "support_rarities";
+
+  /** The table of the deck cards' rarities, whose levels bound a setup's card levels. */
+  private static final String RARITIES = "rarities";
+
+  /** The table of the exp levels, whose summoner levels bound a setup's king level. */
+  private static final String EXP_LEVELS = "exp_levels";
 
   /**
    * A play this environment gave that has not run yet.
@@ -341,10 +357,20 @@ public final class LadderEnv extends BufferedEnv {
   private List<String> replayArenas;
 
   /**
-   * Each side's card levels by deck index, for an episode reset on a replay's setup; null for every
-   * card at {@link EnvConfig#level}.
+   * Each side's card levels by deck index: a replay's, raised by its card level minimum, for an
+   * episode reset on a replay's setup; the side setups' for an episode reset with any; null for
+   * every card at {@link EnvConfig#level}.
    */
   private int[][] deckLevels;
+
+  /**
+   * Each side's setup as the episode's reset gave it, side 0's then side 1's, null for a side given
+   * none; both null for an episode reset on a replay's setup.
+   */
+  private SideSetup[] setups = new SideSetup[2];
+
+  /** Whether the episode was reset on a replay's setup ({@link #resetReplay}). */
+  private boolean replaySetup;
 
   /**
    * Both seats' actions of each decision of the episode, seat 0's then seat 1's: what a fault
@@ -430,6 +456,14 @@ public final class LadderEnv extends BufferedEnv {
   /** The number of the observation being written, counted over the environment's life. */
   private int observation;
 
+  /**
+   * Per seat, by v4 entity row: the row of the field export ({@link Fields}) the entity the packer
+   * wrote there stands in, as the export orders the battle's entities. Kept as the packer writes,
+   * whether the fields are exported or not, so the export can be written from the observations at
+   * any time: a fork's, which writes no observation of its own until it steps.
+   */
+  private final int[][] exportRows = new int[2][Schema.MAX_ENTITIES];
+
   /** Per seat, the game grid's tile of each tile of the seat's frame. */
   private static final int[][] GAME_TILES = gameTiles();
 
@@ -444,7 +478,10 @@ public final class LadderEnv extends BufferedEnv {
   private final List<Map<String, boolean[]>> landingSeen =
       List.of(new HashMap<>(), new HashMap<>());
 
-  /** Per seat and champion slot: the unit its ability action names, or null for none found. */
+  /**
+   * Per seat and champion slot: the unit its ability action names, or null for none found. Kept
+   * only for a unit a play made, found once per play the slot follows.
+   */
   private final CharacterEntity[][] abilityUnits = new CharacterEntity[2][Schema.ABILITY_SLOTS];
 
   /** Per seat and champion slot: the champion row the unit was found for. */
@@ -518,8 +555,9 @@ public final class LadderEnv extends BufferedEnv {
 
   /**
    * The name of the unit a seat's ability action of a champion slot names now, as the battle named
-   * it, or null when the slot follows no play or no unit of the play is found: the unit of the play
-   * the slot follows (its deploy count) whose row names the champion's ability, not a clone.
+   * it, or null when no such unit is found: the unit of the play the slot follows (its deploy
+   * count) whose row names the champion's ability, not a clone, or the live character the slot
+   * follows for a champion an action spawned ({@link PlayerCommands#championUnit}).
    *
    * @param seat the seat, 0 or 1
    * @param slot the champion slot, 0 or 1
@@ -559,12 +597,206 @@ public final class LadderEnv extends BufferedEnv {
     }
   }
 
+  /**
+   * Refuses a side setup the game cannot hold with a deck: a tower selection the battle core does
+   * not build or the tables do not hold, princess towers outside the levels of the selection's
+   * support rarity, a king level no exp level gives as its summoner level, or card levels that are
+   * not one per deck card each within the levels of its card's rarity. Every bound is read from the
+   * tables.
+   *
+   * @param deck the side's deck, by card row name, already checked by {@link #checkDeck}
+   * @param setup the side's setup, or null for none, which plays {@link SideSetup#standard}
+   * @throws IllegalArgumentException naming what is wrong with it
+   */
+  @Override
+  public void checkSetup(List<String> deck, SideSetup setup) {
+    if (setup == null) {
+      return;
+    }
+    String towers = setup.towers();
+    if (!ReplayScenario.BUILT_TOWER_SELECTIONS.contains(towers)) {
+      throw new IllegalArgumentException(
+          "the tower selection "
+              + towers
+              + " is not one the battle core builds: "
+              + String.join(
+                  ", ", ReplayScenario.BUILT_TOWER_SELECTIONS.stream().sorted().toList()));
+    }
+    if (!tables.table(SUPPORT_CARDS).has(towers)) {
+      throw new IllegalArgumentException(
+          "the tables (" + tables.version() + ") have no tower selection named " + towers);
+    }
+    GameRow selection = tables.table(SUPPORT_CARDS).row(towers);
+    checkLevel(
+        "the towers of " + towers,
+        setup.towerLevel(),
+        tables.table(SUPPORT_RARITIES).row(selection.string("Rarity")));
+    checkKingLevel(setup.kingLevel());
+    int[] levels = setup.cardLevels();
+    if (levels.length != deck.size()) {
+      throw new IllegalArgumentException(
+          "a side setup gives one card level per deck card, "
+              + deck.size()
+              + ", got "
+              + levels.length);
+    }
+    for (int index = 0; index < levels.length; index++) {
+      GameRow card = deckCard(deck.get(index));
+      checkLevel(card.name(), levels[index], tables.table(RARITIES).row(card.string("Rarity")));
+    }
+  }
+
+  /**
+   * Refuses a level outside a rarity's levels: from its RelativeLevel plus 1 to its LevelCount plus
+   * its RelativeLevel, counted from 1 across all rarities, as a replay's level index carries them.
+   */
+  private static void checkLevel(String what, int level, GameRow rarity) {
+    int first = rarity.intValue("RelativeLevel") + 1;
+    int last = rarity.intValue("LevelCount") + rarity.intValue("RelativeLevel");
+    if (level < first || level > last) {
+      throw new IllegalArgumentException(
+          what
+              + " at level "
+              + level
+              + ", outside the levels of the rarity "
+              + rarity.name()
+              + ": "
+              + first
+              + " to "
+              + last);
+    }
+  }
+
+  /**
+   * Refuses a king level below 1, and where the tables hold the exp levels, one no exp level gives
+   * as its summoner level.
+   */
+  private void checkKingLevel(int level) {
+    if (level < 1) {
+      throw new IllegalArgumentException("a king level is counted from 1, got " + level);
+    }
+    if (!tables.tableNames().contains(EXP_LEVELS)) {
+      return;
+    }
+    Set<Integer> given = new TreeSet<>();
+    for (GameRow row : tables.table(EXP_LEVELS).rows()) {
+      given.add(row.intValue("SummonerLevel"));
+    }
+    if (!given.contains(level)) {
+      throw new IllegalArgumentException(
+          "a king level of "
+              + level
+              + ", which no row of the "
+              + EXP_LEVELS
+              + " table gives as its summoner level: "
+              + given);
+    }
+  }
+
+  /** A deck card's row, from the first deck card table that holds it. */
+  private GameRow deckCard(String card) {
+    for (String table : Vocabulary.DECK_TABLES) {
+      if (tables.table(table).has(card)) {
+        return tables.table(table).row(card);
+      }
+    }
+    throw new IllegalArgumentException(
+        "the tables (" + tables.version() + ") have no card named " + card);
+  }
+
+  /**
+   * Each side's setup as a replay's battle stands it: the tower selection whose spawn group places
+   * its towers, its king level, its princess towers' level and each deck card's level, the last two
+   * raised by the replay's card level minimum as the battle raises them.
+   *
+   * @param plan the replay's translation
+   * @return side 0's setup, then side 1's
+   * @throws IllegalArgumentException for a side whose spawn group no tower selection the battle
+   *     core builds places
+   */
+  List<SideSetup> setupsOf(ScenarioPlan plan) {
+    List<Standard1v1Battle.Towers> towers = plan.raisedTowers();
+    List<int[]> levels = plan.raisedDeckLevels();
+    List<SideSetup> out = new ArrayList<>();
+    for (int side = 0; side < 2; side++) {
+      Standard1v1Battle.Towers own = towers.get(side);
+      String selection = null;
+      for (String name : new TreeSet<>(ReplayScenario.BUILT_TOWER_SELECTIONS)) {
+        if (tables.table(SUPPORT_CARDS).has(name) && spawnGroup(name).equals(own.spawnGroup())) {
+          selection = name;
+          break;
+        }
+      }
+      if (selection == null) {
+        throw new IllegalArgumentException(
+            "side "
+                + side
+                + "'s towers of spawn group "
+                + own.spawnGroup()
+                + ", which no tower selection the battle core builds places");
+      }
+      out.add(new SideSetup(selection, own.kingLevel(), own.level(), levels.get(side)));
+    }
+    return out;
+  }
+
+  /** The spawn group a tower selection places a side's towers from. */
+  private String spawnGroup(String towers) {
+    return tables.table(SUPPORT_CARDS).row(towers).string("SpawnGroup");
+  }
+
+  /**
+   * The level a seat's hand slot's card is tried and searched at for its mask: the level its play
+   * would be given at, or {@link EnvConfig#level} for an empty slot.
+   */
+  private int slotLevel(int seat, int slot) {
+    int deckIndex = match.side(seat).getHand().slots()[slot];
+    return deckIndex == Hand.EMPTY ? config.level() : level(seat, deckIndex);
+  }
+
   @Override
   public void reset(int seed, List<String> deck0, List<String> deck1, int[] slots0, int[] slots1) {
-    begin(seed, deck0, deck1, slots0, slots1, null);
+    reset(seed, deck0, deck1, slots0, slots1, null, null);
+  }
+
+  /**
+   * Starts an episode with each side's setup: its towers placed from its tower selection's spawn
+   * group at its king and princess levels, and each play of a deck card given at the card's level
+   * in the setup. A side given no setup plays {@link SideSetup#standard}.
+   *
+   * @throws IllegalArgumentException for a setup {@link #checkSetup} refuses, before anything of
+   *     the last episode is forgotten
+   */
+  @Override
+  public void reset(
+      int seed,
+      List<String> deck0,
+      List<String> deck1,
+      int[] slots0,
+      int[] slots1,
+      SideSetup setup0,
+      SideSetup setup1) {
+    checkSetup(deck0, setup0);
+    checkSetup(deck1, setup1);
+    SideSetup side0 = setup0 == null ? SideSetup.standard(config) : setup0;
+    SideSetup side1 = setup1 == null ? SideSetup.standard(config) : setup1;
+    // With no setup every card plays at the configuration's level, as before setups.
+    int[][] levels =
+        setup0 == null && setup1 == null
+            ? null
+            : new int[][] {side0.cardLevels(), side1.cardLevels()};
+    begin(seed, deck0, deck1, slots0, slots1, levels);
     replayArenas = null;
+    replaySetup = false;
+    setups = new SideSetup[] {setup0, setup1};
     try {
-      standard = new Standard1v1Battle(tables, config.towerLevel());
+      standard =
+          new Standard1v1Battle(
+              tables,
+              List.of(
+                  side0.battleTowers(spawnGroup(side0.towers())),
+                  side1.battleTowers(spawnGroup(side1.towers()))),
+              true);
       standard.getWorld().seed(seed);
       // Each player's data is handed over before the decks are dealt, as the game's battle setup
       // does for every player: one choice each, so each draws once.
@@ -581,10 +813,11 @@ public final class LadderEnv extends BufferedEnv {
   /**
    * Starts an episode on a replay's setup, with none of its commands: the battle {@link
    * ReplayBattle#build} builds from the replay's translation (its seed, towers, each player's data,
-   * the account words its deck shuffles draw with, the decks with their slot flags), and each play
-   * of a deck card at the card's level as the replay lists it, raised by its card level minimum
-   * ({@link ScenarioPlan#raisedDeckLevels}), not {@link EnvConfig#level}. The commands are then
-   * given to it as a player's are, by {@link #step} or a replay's labeller.
+   * the account words its deck shuffles draw with, the decks with their slot flags, the evolutions
+   * each side excludes from the battle), and each play of a deck card at the card's level as the
+   * replay lists it, raised by its card level minimum ({@link ScenarioPlan#raisedDeckLevels}), not
+   * {@link EnvConfig#level}. The commands are then given to it as a player's are, by {@link #step}
+   * or a replay's labeller.
    *
    * @param plan the replay's translation; its commands are left out
    */
@@ -598,6 +831,8 @@ public final class LadderEnv extends BufferedEnv {
         // Each deck card at the level the battle's deck holds it: raised by the card level minimum.
         new int[][] {plan.raisedDeckLevels().get(0), plan.raisedDeckLevels().get(1)});
     replayArenas = plan.arenas();
+    replaySetup = true;
+    setups = new SideSetup[2];
     ScenarioPlan setup =
         new ScenarioPlan(
             plan.seed(),
@@ -610,7 +845,8 @@ public final class LadderEnv extends BufferedEnv {
             plan.playerDataChoices(),
             List.of(),
             List.of(),
-            plan.cardLevelMinimum());
+            plan.cardLevelMinimum(),
+            plan.excludedEvolutions());
     try {
       standard = ReplayBattle.build(tables, setup);
       match = standard.getMatch();
@@ -639,6 +875,7 @@ public final class LadderEnv extends BufferedEnv {
     battle = null;
     match = null;
     commands = null;
+    unchanging = new DeepCopy.Memo();
     givenCards.clear();
     givenAt.clear();
     waiting.clear();
@@ -700,7 +937,7 @@ public final class LadderEnv extends BufferedEnv {
 
   /**
    * The level a play of a side's deck card is given at: the card's level as the replay the episode
-   * was reset on lists it, else {@link EnvConfig#level}.
+   * was reset on lists it, or as the side's setup gives it, else {@link EnvConfig#level}.
    */
   private int level(int side, int deckIndex) {
     return deckLevels == null ? config.level() : deckLevels[side][deckIndex];
@@ -902,7 +1139,7 @@ public final class LadderEnv extends BufferedEnv {
    */
   public LadderEnv fork(int seat) {
     checkForkable(seat);
-    Set<Object> data = SHARED.computeIfAbsent(tables, DeepCopy::reachable);
+    SharedData data = SHARED.computeIfAbsent(tables, SharedData::of);
     LadderEnv fork =
         DeepCopy.of(
             this,
@@ -911,12 +1148,17 @@ public final class LadderEnv extends BufferedEnv {
                     || object == config
                     || object instanceof Buffer
                     || object instanceof RarityTable
-                    || data.contains(object));
+                    || object == unchanging
+                    || data.contains(object),
+            unchanging);
     fork.bind(
         IntBuffer.allocate(2 * Schema.SEAT_INTS),
         ByteBuffer.allocate(2 * Schema.ACTIONS),
         FloatBuffer.allocate(2),
         IntBuffer.allocate(Schema.INFO_INTS));
+    // The copy shares this environment's block of the field export, as it shares every buffer: a
+    // fork exports nothing until it is moved into a vector that exports fields (moveTo).
+    fork.bindFields(null);
     if (seat != -1) {
       int enemy = 1 - seat;
       for (Waiting w : List.copyOf(fork.waiting)) {
@@ -950,8 +1192,35 @@ public final class LadderEnv extends BufferedEnv {
    * Every object the game tables hold, by tables: what a {@link #fork} shares rather than copies.
    * Walked once per tables, as the tables never change.
    */
-  private static final Map<GameTables, Set<Object>> SHARED =
+  private static final Map<GameTables, SharedData> SHARED =
       Collections.synchronizedMap(new WeakHashMap<>());
+
+  /**
+   * Every object some game tables hold, and the classes of those objects. Most of a battle's own
+   * objects are of classes the tables hold none of (its units, their components), and asking for
+   * the class first answers for them without a look up among the tables' hundred thousand objects.
+   */
+  private record SharedData(Set<Object> objects, Set<Class<?>> classes) {
+    static SharedData of(GameTables tables) {
+      Set<Object> objects = DeepCopy.reachable(tables);
+      Set<Class<?>> classes = new HashSet<>();
+      for (Object object : objects) {
+        classes.add(object.getClass());
+      }
+      return new SharedData(objects, classes);
+    }
+
+    boolean contains(Object object) {
+      return classes.contains(object.getClass()) && objects.contains(object);
+    }
+  }
+
+  /**
+   * What the forks of this episode found to never change, so the next fork does not read it again
+   * ({@link DeepCopy.Memo}): mostly the records a unit holds of its rows' values. A fork shares its
+   * episode's, and a new episode starts an empty one, so it holds only a live battle's objects.
+   */
+  private DeepCopy.Memo unchanging = new DeepCopy.Memo();
 
   private void checkForkable(int seat) {
     if (seat < -1 || seat > 1) {
@@ -973,7 +1242,7 @@ public final class LadderEnv extends BufferedEnv {
    */
   LadderEnv replayed(int seat) {
     checkForkable(seat);
-    if (deckLevels != null) {
+    if (replaySetup) {
       throw new IllegalStateException(
           "an episode reset on a replay's setup is not played again: its commands were not all"
               + " given by step");
@@ -1003,7 +1272,7 @@ public final class LadderEnv extends BufferedEnv {
         ByteBuffer.allocate(2 * Schema.ACTIONS),
         FloatBuffer.allocate(2),
         IntBuffer.allocate(Schema.INFO_INTS));
-    fork.reset(seed, decks.get(0), decks.get(1), slots[0], slots[1]);
+    fork.reset(seed, decks.get(0), decks.get(1), slots[0], slots[1], setups[0], setups[1]);
     fork.replayArenas = replayArenas;
     for (int d = 0; d < decisions; d++) {
       int action0 = actionLog[2 * d];
@@ -1283,14 +1552,38 @@ public final class LadderEnv extends BufferedEnv {
 
   /**
    * Binds this environment to other buffers, first copying into them what it last wrote: a fork
-   * moved into a vector's share of its buffers ({@link VectorEnv#forkFrom}).
+   * moved into a vector's share of its buffers ({@link VectorEnv#forkFrom}). Given a block of the
+   * field export, it writes its fields there from what it last wrote and its battle as it stands,
+   * as its last observation would have written them, whether it exported fields before or not.
+   *
+   * @param fields the block of the field export, or null for none
    */
-  void moveTo(IntBuffer observations, ByteBuffer masks, FloatBuffer rewards, IntBuffer info) {
+  void moveTo(
+      IntBuffer observations,
+      ByteBuffer masks,
+      FloatBuffer rewards,
+      IntBuffer info,
+      IntBuffer fields) {
     observations.put(0, this.observations, 0, 2 * Schema.SEAT_INTS);
     masks.put(0, this.masks, 0, 2 * Schema.ACTIONS);
     rewards.put(0, this.rewards, 0, 2);
     info.put(0, this.info, 0, Schema.INFO_INTS);
     bind(observations, masks, rewards, info);
+    bindFields(fields);
+    if (fields != null) {
+      // The seat fields from the observations as last written, both seats at once.
+      FieldExport.Scratch export = FieldExport.begin();
+      observations.get(0, export.seats, 0, 2 * Schema.SEAT_INTS);
+      for (int seat = 0; seat < 2; seat++) {
+        export.scatter(seat, export.seats, seat * Schema.SEAT_INTS, exportRows[seat]);
+      }
+      exportFields(export);
+    }
+  }
+
+  /** The battle id a seat's id names, or -1 for an id the seat has not given: for a test. */
+  int battleIdOf(int seat, int id) {
+    return seatIds.battleId(seat, id);
   }
 
   /** A seat's observation as last written, {@link Schema#SEAT_INTS} integers, into an array. */
@@ -1352,6 +1645,30 @@ public final class LadderEnv extends BufferedEnv {
   /** The episode's slot flags by deck index, side 0's then side 1's. */
   int[][] slots() {
     return new int[][] {slots[0].clone(), slots[1].clone()};
+  }
+
+  /**
+   * Each side's setup as the episode's reset gave it, side 0's then side 1's, null for a side given
+   * none (and for both sides of an episode reset on a replay's setup).
+   */
+  List<SideSetup> setups() {
+    return Arrays.asList(setups.clone());
+  }
+
+  /**
+   * Each side's card levels by deck index, side 0's then side 1's, as the episode plays them: what
+   * a written replay of the episode gives each deck card no command played.
+   */
+  List<int[]> deckLevels() {
+    List<int[]> levels = new ArrayList<>();
+    for (int side = 0; side < 2; side++) {
+      int[] own = new int[decks.get(side).size()];
+      for (int index = 0; index < own.length; index++) {
+        own[index] = level(side, index);
+      }
+      levels.add(own);
+    }
+    return levels;
   }
 
   /** The decisions taken in the episode. */
@@ -1513,7 +1830,7 @@ public final class LadderEnv extends BufferedEnv {
     String name = "cmd" + (standard.getCommands().size() + withdrawn);
     PlayerCommands.Giving giving;
     try {
-      giving = giveAbility(side, slot, unit.name(), name);
+      giving = giveAbility(side, slot, unit.getId(), name);
     } catch (UnsupportedOperationException e) {
       // A giving the battle core does not model: nothing was sent, as for a refusal.
       notModelled++;
@@ -1526,20 +1843,20 @@ public final class LadderEnv extends BufferedEnv {
   }
 
   /**
-   * Gives an ability command naming a unit through the player's commands, and keeps it as waiting
-   * for its champion slot when given.
+   * Gives an ability command naming a unit by its game object id through the player's commands, as
+   * the game's command names it, and keeps it as waiting for its champion slot when given.
    *
    * @param side the commanding side
    * @param slot the champion slot whose button is tapped
-   * @param unit the name of the unit it names
+   * @param objectId the game object id of the unit it names
    * @param name the command's name, new to the battle
    * @return what the giving came to
    * @throws UnsupportedOperationException for a giving the battle core does not model
    */
-  PlayerCommands.Giving giveAbility(int side, int slot, String unit, String name) {
+  PlayerCommands.Giving giveAbility(int side, int slot, int objectId, String name) {
     PlayerCommands.Giving giving;
     try {
-      giving = commands.useAbility(side, unit, name);
+      giving = commands.useAbility(side, objectId, name);
     } catch (UnsupportedOperationException e) {
       throw e;
     } catch (RuntimeException | AssertionError | StackOverflowError e) {
@@ -1562,17 +1879,20 @@ public final class LadderEnv extends BufferedEnv {
   /**
    * The unit a seat's ability action of a champion slot names: the one the player's commands find
    * for the slot ({@link PlayerCommands#championUnit}), the unit of the play the slot follows whose
-   * row names the champion's ability, not a clone, else the first live character the slot follows
-   * (a champion the play did not make itself, as the hero Barbarian Barrel's roll lets out its
-   * barbarian); null when the slot follows no play, or no such unit stands yet. Found once per play
-   * the slot follows.
+   * row names the champion's ability, not a clone, or the live character the slot follows for a
+   * champion an action spawned (the Goblins hero's banner, the Barbarian Barrel hero's barbarian);
+   * null when neither stands. A unit found is kept once per play the slot follows; a slot that
+   * follows a unit by no deploy count, as the banner, is looked up anew each time.
    */
   private CharacterEntity findAbilityUnit(int seat, int slot) {
     ChampionController controller = standard.getWorld().kingTower(seat).championSlot(slot + 1);
     UnitData champion = controller == null ? null : controller.getChampion();
     int index = controller == null ? -1 : controller.getDeployIndex();
-    if (champion == null || champion.ability() == null || index < 0) {
+    if (champion == null || champion.ability() == null) {
       return null;
+    }
+    if (index < 0) {
+      return commands.championUnit(seat, slot);
     }
     if (abilityUnits[seat][slot] != null
         && abilityChampions[seat][slot] == champion
@@ -1953,11 +2273,16 @@ public final class LadderEnv extends BufferedEnv {
   /** Writes both seats' observations and masks, the rewards and the info record. */
   private void observe() {
     observation++;
+    FieldExport.Scratch export = fields == null ? null : FieldExport.begin();
     for (int seat = 0; seat < 2; seat++) {
       clearSeatScratch();
       header(seat);
       entities(seat);
       flushSeat(seat);
+      if (export != null) {
+        // The seat's fields are the values just written, copied from the seat's scratch.
+        export.scatter(seat, seatScratch, 0, exportRows[seat]);
+      }
       mask(seat);
       rewards.put(seat, reward(seat));
     }
@@ -1977,6 +2302,9 @@ public final class LadderEnv extends BufferedEnv {
     info.put(Schema.I_TRUNCATED, truncated ? 1 : 0);
     info.put(Schema.I_FIRST_SIDE, firstSide);
     info.put(Schema.I_NOT_MODELLED, notModelled);
+    if (export != null) {
+      exportFields(export);
+    }
   }
 
   private float reward(int seat) {
@@ -2157,13 +2485,19 @@ public final class LadderEnv extends BufferedEnv {
     List<BattleEntity> list = battle.getHolder().entities();
     int rows = 0;
     int overflow = 0;
+    // The export's row of each entity, in the export's order, this order: every character and
+    // tower, then the others newest first (exportFields).
+    int exportRow = 0;
+    int[] from = exportRows[seat];
     for (BattleEntity entity : list) {
       if (entity instanceof WorldEntity world) {
         if (rows == Schema.MAX_ENTITIES) {
           overflow += SeatView.sees(seat, world) ? 1 : 0;
         } else if (writeWorld(seat, rows, world)) {
+          from[rows] = exportRow;
           rows++;
         }
+        exportRow++;
       }
     }
     for (int i = list.size() - 1; i >= 0; i--) {
@@ -2175,8 +2509,10 @@ public final class LadderEnv extends BufferedEnv {
         overflow++;
       } else {
         writeOther(seat, rows, entity);
+        from[rows] = exportRow;
         rows++;
       }
+      exportRow++;
     }
     seatScratch[Schema.H_ENTITY_COUNT] = rows;
     seatScratch[Schema.H_ENTITY_OVERFLOW] = overflow;
@@ -2192,25 +2528,8 @@ public final class LadderEnv extends BufferedEnv {
       return true;
     }
     GridEntity view = world.getView();
-    EntityFlags bits = view.getFlagBits();
-    long tags = view.getFlags();
     CharacterEntity character = world instanceof CharacterEntity c ? c : null;
-    int flags = 0;
-    flags |= view.isAlive() ? Schema.F_ALIVE : 0;
-    flags |= world.getData().air() ? Schema.F_AIR : 0;
-    flags |= world.getData().building() ? Schema.F_BUILDING : 0;
-    flags |= world.getData().king() ? Schema.F_KING : 0;
-    flags |= (tags & bits.noMove()) != 0 ? Schema.F_NO_MOVE : 0;
-    flags |= (tags & bits.noAttack()) != 0 ? Schema.F_NO_ATTACK : 0;
-    flags |= (tags & bits.charging()) != 0 ? Schema.F_CHARGED : 0;
-    if (character != null) {
-      flags |= character.hidden() ? Schema.F_HIDDEN : 0;
-      flags |= character.invisible() ? Schema.F_INVISIBLE : 0;
-      flags |= character.underground() ? Schema.F_UNDERGROUND : 0;
-      flags |= character.isClone() ? Schema.F_CLONE : 0;
-    } else if (world instanceof TowerEntity tower) {
-      flags |= tower.isInactive() ? 0 : Schema.F_AWAKE;
-    }
+    int flags = flags(world);
     int at = Schema.HEADER_INTS + row * Schema.ENTITY_INTS;
     int[] o = seatScratch;
     int x = Schema.toSeatX(seat, view.getX());
@@ -2261,6 +2580,30 @@ public final class LadderEnv extends BufferedEnv {
     Integer ran = abilityRan.get(world.getId());
     o[at + Schema.E_ABILITY_TICKS] = ran == null ? -1 : battle.getTick() - ran;
     return true;
+  }
+
+  /** A character's or tower's flags, the {@code F_*} bits of {@link Schema}, as shown in full. */
+  private static int flags(WorldEntity world) {
+    GridEntity view = world.getView();
+    EntityFlags bits = view.getFlagBits();
+    long tags = view.getFlags();
+    int flags = 0;
+    flags |= view.isAlive() ? Schema.F_ALIVE : 0;
+    flags |= world.getData().air() ? Schema.F_AIR : 0;
+    flags |= world.getData().building() ? Schema.F_BUILDING : 0;
+    flags |= world.getData().king() ? Schema.F_KING : 0;
+    flags |= (tags & bits.noMove()) != 0 ? Schema.F_NO_MOVE : 0;
+    flags |= (tags & bits.noAttack()) != 0 ? Schema.F_NO_ATTACK : 0;
+    flags |= (tags & bits.charging()) != 0 ? Schema.F_CHARGED : 0;
+    if (world instanceof CharacterEntity character) {
+      flags |= character.hidden() ? Schema.F_HIDDEN : 0;
+      flags |= character.invisible() ? Schema.F_INVISIBLE : 0;
+      flags |= character.underground() ? Schema.F_UNDERGROUND : 0;
+      flags |= character.isClone() ? Schema.F_CLONE : 0;
+    } else if (world instanceof TowerEntity tower) {
+      flags |= tower.isInactive() ? 0 : Schema.F_AWAKE;
+    }
+    return flags;
   }
 
   /**
@@ -2405,6 +2748,265 @@ public final class LadderEnv extends BufferedEnv {
     return side == seat ? 0 : side == 1 - seat ? 1 : 2;
   }
 
+  // The field export (Fields): written after both seats' observations, from them and the battle.
+
+  private static final int CAP = Fields.ENTITY_CAPACITY;
+  private static final int VISIBLE = Fields.ENTITY_VISIBLE.offset();
+  private static final int BATTLE_ID = Fields.ENTITY_BATTLE_ID.offset();
+  private static final int PRESENT = Fields.ENTITY_PRESENT.offset();
+  private static final int KIND = Fields.ENTITY_KIND_TRUE.offset();
+  private static final int SIDE = Fields.ENTITY_SIDE_TRUE.offset();
+  private static final int ROW = Fields.ENTITY_ROW_TRUE.offset();
+  private static final int X = Fields.ENTITY_X_TRUE.offset();
+  private static final int Y = Fields.ENTITY_Y_TRUE.offset();
+  private static final int HP = Fields.ENTITY_HP_TRUE.offset();
+  private static final int MAX_HP = Fields.ENTITY_MAX_HP_TRUE.offset();
+  private static final int SHIELD = Fields.ENTITY_SHIELD_TRUE.offset();
+  private static final int STATE = Fields.ENTITY_STATE_TRUE.offset();
+  private static final int FLAGS = Fields.ENTITY_FLAGS_TRUE.offset();
+  private static final int LEVEL = Fields.ENTITY_LEVEL_TRUE.offset();
+  private static final int TARGET = Fields.ENTITY_TARGET_TRUE.offset();
+  private static final int TARGET_X = Fields.ENTITY_TARGET_X_TRUE.offset();
+  private static final int TARGET_Y = Fields.ENTITY_TARGET_Y_TRUE.offset();
+  private static final int DEPLOY_MS = Fields.ENTITY_DEPLOY_MS_TRUE.offset();
+  private static final int ATTACK_MS = Fields.ENTITY_ATTACK_MS_TRUE.offset();
+  private static final int LOAD_MS = Fields.ENTITY_LOAD_MS_TRUE.offset();
+  private static final int SPEED = Fields.ENTITY_SPEED_PERCENT_TRUE.offset();
+  private static final int HIT_SPEED = Fields.ENTITY_HIT_SPEED_PERCENT_TRUE.offset();
+  private static final int BUFF_COUNT = Fields.ENTITY_BUFF_COUNT_TRUE.offset();
+  private static final int BUFF = Fields.ENTITY_BUFF_TRUE.offset();
+  private static final int BUFF_MS = Fields.ENTITY_BUFF_MS_TRUE.offset();
+  private static final int AIM_X = Fields.ENTITY_AIM_X_TRUE.offset();
+  private static final int AIM_Y = Fields.ENTITY_AIM_Y_TRUE.offset();
+  private static final int TIME_LEFT_MS = Fields.ENTITY_TIME_LEFT_MS_TRUE.offset();
+  private static final int RADIUS = Fields.ENTITY_RADIUS_TRUE.offset();
+  private static final int ABILITY_TICKS = Fields.ENTITY_ABILITY_TICKS_TRUE.offset();
+  private static final int PLAY_CARD = Fields.ENEMY_PLAYS_CARD_TRUE.offset();
+  private static final int PLAY_CAST = Fields.ENEMY_PLAYS_CAST_TRUE.offset();
+  private static final int PLAY_FORM = Fields.ENEMY_PLAYS_FORM_TRUE.offset();
+  private static final int PLAY_X = Fields.ENEMY_PLAYS_X_TRUE.offset();
+  private static final int PLAY_Y = Fields.ENEMY_PLAYS_Y_TRUE.offset();
+  private static final int OWN_PLAYS_COUNT = Fields.OWN_PLAYS_COUNT.offset();
+  private static final int OWN_CARD = Fields.OWN_PLAYS_CARD.offset();
+  private static final int OWN_CAST = Fields.OWN_PLAYS_CAST.offset();
+  private static final int OWN_FORM = Fields.OWN_PLAYS_FORM.offset();
+  private static final int OWN_TICKS = Fields.OWN_PLAYS_TICKS.offset();
+  private static final int OWN_X = Fields.OWN_PLAYS_X.offset();
+  private static final int OWN_Y = Fields.OWN_PLAYS_Y.offset();
+  private static final int OWN_KIND = Fields.OWN_PLAYS_KIND.offset();
+  private static final int OWN_FLAGS = Fields.OWN_PLAYS_FLAGS.offset();
+  private static final int OWN_POINT_TICKS = Fields.OWN_PLAYS_POINT_TICKS.offset();
+
+  /**
+   * Finishes the environment's block of the field export ({@link Fields}), whose seat and public
+   * fields the export holds already: the observations' own values, copied ({@link
+   * FieldExport.Scratch#scatter}) into the export rows the packer kept ({@link #exportRows}). This
+   * adds the visibility, by the seat rule ({@link SeatView#sees}), and the hidden fields, read off
+   * the battle and the plays as placed, and writes the block. Nothing here gives a seat's id,
+   * counts an observation or moves what a later one compares with: the export changes no state, so
+   * the observations are the same with it or without it.
+   */
+  private void exportFields(FieldExport.Scratch export) {
+    int[] block = export.block;
+    List<BattleEntity> list = battle.getHolder().entities();
+    int row = 0;
+    int total = 0;
+    for (BattleEntity entity : list) {
+      if (entity instanceof WorldEntity world) {
+        if (row < CAP) {
+          exportWorld(block, row++, world);
+        }
+        total++;
+      }
+    }
+    for (int i = list.size() - 1; i >= 0; i--) {
+      BattleEntity entity = list.get(i);
+      if (!(entity instanceof WorldEntity)) {
+        if (row < CAP) {
+          exportOther(block, row++, entity);
+        }
+        total++;
+      }
+    }
+    block[Fields.ENTITY_COUNT_TRUE.offset()] = row;
+    block[Fields.ENTITY_EXPORT_OVERFLOW.offset()] = total - row;
+    exportPlays(block);
+    fieldRows = export.end(fields, row, fieldRows);
+  }
+
+  /** The game side of an entity's side, or {@link Fields#SIDE_NEITHER} for neither side's. */
+  private static int trueSide(int side) {
+    return side == 0 || side == 1 ? side : Fields.SIDE_NEITHER;
+  }
+
+  /** Writes a character's or tower's export row: who sees it and its true values. */
+  private void exportWorld(int[] block, int row, WorldEntity world) {
+    block[VISIBLE + row] = SeatView.sees(0, world) ? 1 : 0;
+    block[VISIBLE + CAP + row] = SeatView.sees(1, world) ? 1 : 0;
+    GridEntity view = world.getView();
+    CharacterEntity character = world instanceof CharacterEntity c ? c : null;
+    block[BATTLE_ID + row] = world.getId();
+    block[PRESENT + row] = 1;
+    block[KIND + row] = world instanceof TowerEntity ? Schema.KIND_TOWER : Schema.KIND_CHARACTER;
+    block[SIDE + row] = trueSide(world.side());
+    block[ROW + row] = vocabulary.id(world.getData().name());
+    block[X + row] = view.getX();
+    block[Y + row] = view.getY();
+    HitPoints points = world.getHitPoints();
+    if (points != null) {
+      block[HP + row] = points.getHitPoints();
+      block[MAX_HP + row] = points.getMaximum();
+      block[SHIELD + row] = points.getShield();
+    }
+    block[STATE + row] = view.getState();
+    block[FLAGS + row] = flags(world);
+    block[LEVEL + row] = world.level();
+    TargetingState targeting = world.getTargeting();
+    TargetView reference = targeting.getReference();
+    exportTarget(
+        block, row, reference == null ? null : standard.getWorld().entityOf(reference.getEntity()));
+    block[DEPLOY_MS + row] = character != null ? view.getDeployCountdown() : 0;
+    block[ATTACK_MS + row] = targeting.getAttackTimerMs();
+    block[LOAD_MS + row] = targeting.getLoadTimerMs();
+    BuffComponent buffs = world.getBuffs();
+    block[SPEED + row] = buffs.speed(100);
+    block[HIT_SPEED + row] = buffs.hitSpeed(100);
+    List<BuffInstance> items = buffs.items();
+    block[BUFF_COUNT + row] = items.size();
+    int listed = BuffSlots.fill(items, buffSlots);
+    for (int b = 0; b < Schema.BUFF_SLOTS; b++) {
+      int slot = row * Schema.BUFF_SLOTS + b;
+      if (b < listed) {
+        BuffInstance item = items.get(buffSlots[b]);
+        block[BUFF + slot] = vocabulary.buffId(item.getBuff().name());
+        block[BUFF_MS + slot] = item.getRemaining();
+      } else {
+        block[BUFF + slot] = -1;
+      }
+    }
+    Integer ran = abilityRan.get(world.getId());
+    block[ABILITY_TICKS + row] = ran == null ? -1 : battle.getTick() - ran;
+  }
+
+  /** Writes a row's true target: its battle id and position, -1 and 0 for none. */
+  private static void exportTarget(int[] block, int row, WorldEntity target) {
+    if (target == null) {
+      block[TARGET + row] = -1;
+      return;
+    }
+    block[TARGET + row] = target.getId();
+    block[TARGET_X + row] = target.getView().getX();
+    block[TARGET_Y + row] = target.getView().getY();
+  }
+
+  /** Writes a projectile's or area effect's export row: shown to both seats, its true values. */
+  private void exportOther(int[] block, int row, BattleEntity entity) {
+    block[VISIBLE + row] = 1;
+    block[VISIBLE + CAP + row] = 1;
+    int flags = Schema.F_ALIVE;
+    if (entity instanceof ProjectileEntity projectile) {
+      block[KIND + row] = Schema.KIND_PROJECTILE;
+      block[SIDE + row] = trueSide(projectile.side());
+      block[ROW + row] = vocabulary.id(projectile.getData().name());
+      block[X + row] = projectile.x();
+      block[Y + row] = projectile.y();
+      block[LEVEL + row] = PackedLevel.level(projectile.getPackedLevel());
+      block[AIM_X + row] = projectile.getAimX();
+      block[AIM_Y + row] = projectile.getAimY();
+      exportTarget(block, row, projectile.getTarget());
+    } else if (entity instanceof AreaEffectEntity area) {
+      block[KIND + row] = Schema.KIND_AREA;
+      block[SIDE + row] = trueSide(area.side());
+      block[ROW + row] = vocabulary.id(area.getData().name());
+      block[X + row] = area.getX();
+      block[Y + row] = area.getY();
+      flags |= area.isClone() ? Schema.F_CLONE : 0;
+      block[LEVEL + row] = PackedLevel.level(area.getPackedLevel());
+      block[TIME_LEFT_MS + row] = area.getCountdown();
+      block[RADIUS + row] = area.radius();
+      block[TARGET + row] = -1;
+    } else {
+      throw new IllegalStateException(
+          "no encoding for an entity of " + entity.getClass().getSimpleName());
+    }
+    block[BATTLE_ID + row] = entity.getId();
+    block[PRESENT + row] = 1;
+    block[STATE + row] = Schema.NO_STATE;
+    block[FLAGS + row] = flags;
+    for (int b = 0; b < Schema.BUFF_SLOTS; b++) {
+      block[BUFF + row * Schema.BUFF_SLOTS + b] = -1;
+    }
+    block[ABILITY_TICKS + row] = -1;
+  }
+
+  /**
+   * Writes each seat's enemy's last plays as they were placed, newest first, shown or not, and each
+   * seat's own.
+   */
+  private void exportPlays(int[] block) {
+    for (int seat = 0; seat < 2; seat++) {
+      List<SeenPlay> placed = playsPlaced.get(1 - seat);
+      for (int r = 0; r < Schema.ENEMY_PLAY_ROWS; r++) {
+        int at = seat * Schema.ENEMY_PLAY_ROWS + r;
+        if (r >= placed.size()) {
+          block[PLAY_CARD + at] = -1;
+          block[PLAY_CAST + at] = -1;
+          block[PLAY_FORM + at] = -1;
+          block[PLAY_X + at] = -1;
+          block[PLAY_Y + at] = -1;
+          continue;
+        }
+        SeenPlay play = placed.get(placed.size() - 1 - r);
+        block[PLAY_CARD + at] = play.card;
+        block[PLAY_CAST + at] = play.cast;
+        block[PLAY_FORM + at] = play.form;
+        block[PLAY_X + at] = play.placedX;
+        block[PLAY_Y + at] = play.placedY;
+      }
+      ownPlays(block, seat);
+    }
+  }
+
+  /**
+   * Writes a seat's own last plays, newest first, as the enemy's are written ({@link #enemyRows})
+   * but all of each play from its run: its card, its cast and its form, the placed point in the
+   * seat's frame, known since the run. The evolution cycle diamond shows on the tick the other seat
+   * is shown it.
+   */
+  private void ownPlays(int[] block, int seat) {
+    int tick = battle.getTick();
+    List<SeenPlay> placed = playsPlaced.get(seat);
+    block[OWN_PLAYS_COUNT + seat] = placedCount[seat];
+    for (int r = 0; r < Schema.ENEMY_PLAY_ROWS; r++) {
+      int at = seat * Schema.ENEMY_PLAY_ROWS + r;
+      if (r >= placed.size()) {
+        block[OWN_CARD + at] = -1;
+        block[OWN_CAST + at] = -1;
+        block[OWN_FORM + at] = 0;
+        block[OWN_TICKS + at] = 0;
+        block[OWN_X + at] = 0;
+        block[OWN_Y + at] = 0;
+        block[OWN_KIND + at] = 0;
+        block[OWN_FLAGS + at] = 0;
+        block[OWN_POINT_TICKS + at] = 0;
+        continue;
+      }
+      SeenPlay play = placed.get(placed.size() - 1 - r);
+      int flags = Schema.PLAY_CARD_SHOWN | Schema.PLAY_POINT_SHOWN;
+      flags |= play.mirror ? Schema.PLAY_MIRROR : 0;
+      flags |= play.diamondShown ? Schema.PLAY_EVOLUTION_DIAMOND : 0;
+      block[OWN_CARD + at] = play.card;
+      block[OWN_CAST + at] = play.cast;
+      block[OWN_FORM + at] = play.form;
+      block[OWN_TICKS + at] = tick - play.tick;
+      block[OWN_X + at] = Schema.toSeatX(seat, play.placedX);
+      block[OWN_Y + at] = Schema.toSeatY(seat, play.placedY);
+      block[OWN_KIND + at] = play.kind;
+      block[OWN_FLAGS + at] = flags;
+      block[OWN_POINT_TICKS + at] = tick - play.tick;
+    }
+  }
+
   /**
    * Writes a seat's mask: the wait; once the match takes card plays, of each hand slot whose card
    * the client's try passes, the tiles its card lands on unmoved (mask rule {@link
@@ -2421,7 +3023,7 @@ public final class LadderEnv extends BufferedEnv {
       for (int k = 0; k < Schema.HAND_SLOTS; k++) {
         PlayerCommands.Giving tried;
         try {
-          tried = commands.tryCard(seat, k, config.level());
+          tried = commands.tryCard(seat, k, slotLevel(seat, k));
         } catch (UnsupportedOperationException e) {
           continue;
         } catch (RuntimeException | AssertionError | StackOverflowError e) {
@@ -2438,7 +3040,7 @@ public final class LadderEnv extends BufferedEnv {
       for (int k = 0; k < Schema.HAND_SLOTS; k++) {
         boolean[] lands;
         try {
-          lands = landingTiles(seat, commands.searchCards(seat, k, config.level()));
+          lands = landingTiles(seat, commands.searchCards(seat, k, slotLevel(seat, k)));
         } catch (UnsupportedOperationException e) {
           continue;
         } catch (RuntimeException | AssertionError | StackOverflowError e) {
@@ -2462,7 +3064,7 @@ public final class LadderEnv extends BufferedEnv {
       }
       PlayerCommands.Giving tried;
       try {
-        tried = commands.tryAbility(seat, unit.name());
+        tried = commands.tryAbility(seat, unit.getId());
       } catch (UnsupportedOperationException e) {
         continue;
       } catch (RuntimeException | AssertionError | StackOverflowError e) {

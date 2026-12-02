@@ -46,6 +46,7 @@ import org.crforge.core.battle.action.GuardHost;
 import org.crforge.core.battle.action.Knockback;
 import org.crforge.core.battle.action.LumberjackGhostWait;
 import org.crforge.core.battle.action.MegaKnightUppercut;
+import org.crforge.core.battle.action.MegaMinionHeroAbility;
 import org.crforge.core.battle.action.MusketeerSnipe;
 import org.crforge.core.battle.action.NetAttackHost;
 import org.crforge.core.battle.action.PopBalloons;
@@ -249,9 +250,11 @@ import org.crforge.core.pathfinding.target.ValidatorQueries;
             + " and as it rises, scheduled on itself and run in its phase-3 pending pass, held by"
             + " evo_tesla_vs_giant and evo_tesla_ring_giant_musketeer; their cause, itself, which"
             + " the evolved Tesla's ring does not read, by no run. Refused for a clone: a"
-            + " building, a unit whose hit destroys it, a champion, a rider running an"
-            + " air-to-ground action, and one still deploying whose clone's row spawns an area"
-            + " object. A clone of a unit still deploying: a carrier's clone set up before its"
+            + " building with hit points, a unit whose hit destroys it and whose projectile or"
+            + " area effect would spawn or run an action, a carrier's rider running an"
+            + " air-to-ground action, and a clone a Clone reaches. A champion, a hero form among"
+            + " them, is cloned as any unit, held by BattleChampionCloneTest. A clone of a unit"
+            + " still deploying: a carrier's clone set up before its"
             + " countdown, making no riders, its riders' clones with theirs, held by"
             + " clone-refusals-v1/carrier_clone_deploying; a Mega Knight's clone entering the"
             + " deploying state without its push, held by clone-refusals-v1/mk_clone_deploying."
@@ -926,8 +929,8 @@ public class CharacterEntity extends WorldEntity {
 
   /**
    * Creates a Clone's clone of a unit as a spawn creates a character, a row with riders too: a
-   * clone never enters the deploying state, whose entry makes a row's riders, so a carrier's clone
-   * makes none of its own and rides the clones of its original's riders instead.
+   * carrier's clone never enters the deploying state, whose entry makes a row's riders, so it makes
+   * none of its own and rides the clones of its original's riders instead.
    *
    * @param world the battle's shared arena state
    * @param data the clone's row
@@ -1597,17 +1600,23 @@ public class CharacterEntity extends WorldEntity {
    * <p>An object to force onto that flies is taunted onto as any other; the arming judges it by the
    * ground rule while FORCE_IS_AIR holds it in the air (see {@link TauntRun#arm}).
    *
-   * <p>Refused rather than guessed: a unit or one of its riders in a pathfinding state, a rider
-   * that already lists a run of the same row, and an object to force onto that is not in the
-   * battle. The arming reads no pathfinding state, and a run's step lets an underground unit go at
-   * once (see {@link TauntRun#update}), but no recording holds a taunt that starts on a unit in
-   * either pathfinding state; the hero Knight's taunting area passes underground units by.
+   * <p>A unit routing across underground, as a Mighty Miner switching lanes, is taunted as any
+   * unit: the arming reads no pathfinding state, and the run's next step lets it go at once (see
+   * {@link TauntRun#update}). The hero Knight's taunting area passes underground units by, so this
+   * happens only when its hit reaches a Mighty Miner still casting on the step its lane switch
+   * fires: the hit's taunt is queued and runs after the switch, later in the same step.
+   *
+   * <p>Refused rather than guessed: a unit tunnelling to its placement or routing across visible,
+   * or a rider in a pathfinding state, which no recording holds; a rider that already lists a run
+   * of the same row; and an object to force onto that is not in the battle.
    */
   @Override
   public ActionInstance taunt(Taunt action, ActionOwner instigator, ActionOwner forced, int phase) {
     String refused = null;
-    if (pathfinding() || riders().stream().anyMatch(CharacterEntity::pathfinding)) {
-      refused = "a pathfinding unit, which";
+    if (tunnelling() || ingamePathfinding() && getData().ingamePathfindVisible()) {
+      refused = "a unit tunnelling to its placement or routing across visible, which";
+    } else if (riders().stream().anyMatch(CharacterEntity::pathfinding)) {
+      refused = "a unit with a rider in a pathfinding state, which";
     } else if (riders().stream().anyMatch(rider -> rider.listsRunOf(action))) {
       refused = "a rider that lists a run of it already, which";
     } else if (!(forced instanceof WorldEntity)) {
@@ -1631,7 +1640,7 @@ public class CharacterEntity extends WorldEntity {
     return run;
   }
 
-  /** Whether the unit is in a pathfinding state, which a taunt does not model. */
+  /** Whether the unit is in a pathfinding state, which a taunt on its carrier does not model. */
   private boolean pathfinding() {
     int state = getView().getState();
     return state == GridEntityState.SPAWN_PATHFIND || state == GridEntityState.INGAME_PATHFIND;
@@ -2421,16 +2430,58 @@ public class CharacterEntity extends WorldEntity {
    * (pulled, or the hook's owner) this lets the pushback fly from the next movement visit on while
    * the hold lasts.
    *
+   * <p>This is the push of a circle-shaped area effect's hits; an area's damage asks {@link
+   * #pushedByAreaDamage} instead, which tests more before the switch.
+   *
    * @param x the point it is pushed away from, along the width
    * @param y the point it is pushed away from, along the length
    * @param distance how far
    * @return true when the pushback was asked for
    */
   boolean pushedByArea(int x, int y, int distance) {
+    return pushedByArea(x, y, distance, false);
+  }
+
+  /**
+   * The push of an area's damage on the character, after its damage: a projectile's impact, a
+   * death, a landing or a dash's area, an area effect's damage. As {@link #pushedByArea(int, int,
+   * int)}, but before its movement is switched on the area damage also leaves where it is a
+   * character whose pushback is already in flight, a hidden one, and one a hook on a building drags
+   * (a Fisherman in FOLLOWING_REMOVED_BUILDING): its movement stays as it was, and nothing is
+   * asked.
+   *
+   * <p>Each of the three would have its request refused anyway; the test before the switch keeps a
+   * held unit's movement off. A Fisherman pushed just before his hook lands keeps that pushback in
+   * flight, frozen with his movement, while the hook drags him to a building or holds him as it
+   * pulls a troop: a second area on him leaves it frozen until the hook lets go, where a switch
+   * would let it fly on at once.
+   *
+   * @param x the point it is pushed away from, along the width
+   * @param y the point it is pushed away from, along the length
+   * @param distance how far
+   * @return true when the pushback was asked for
+   */
+  boolean pushedByAreaDamage(int x, int y, int distance) {
+    return pushedByArea(x, y, distance, true);
+  }
+
+  /**
+   * The area push of {@link #pushedByArea(int, int, int)}, with the area damage's own gate before
+   * the switch when asked.
+   */
+  private boolean pushedByArea(int x, int y, int distance, boolean areaDamage) {
     if (!getView().isMovementComponent()
         || getData().ignorePushback()
         || getBuffs().ignoresPushBack()
         || !HitPoints.alive(getHitPoints())) {
+      return false;
+    }
+    // The area damage's gate, asked before the switch: a pushback in flight, hidden, or dragged to
+    // a building by its own hook. None of them is lifted by an area's damage.
+    if (areaDamage
+        && (unit.movement().getPushbackInFlight() != 0
+            || hidden()
+            || getView().getState() == GridEntityState.FOLLOWING_REMOVED_BUILDING)) {
       return false;
     }
     switchComponent(MOVEMENT_SLOT, true);
@@ -3732,8 +3783,10 @@ public class CharacterEntity extends WorldEntity {
    * runs in the same pass and it leaves at the tick's closing cleanup; a projectile it launched
    * flies on without it. Before the kill, every buff instance it carries whose row has a death
    * spawn is deleted, without its death spawn or its remove action (see {@link
-   * BuffComponent#deleteDeathSpawns()}). A shield of its own would take the kill, which is not
-   * modelled.
+   * BuffComponent#deleteDeathSpawns()}). On client 17 data none is put back before the kill: the
+   * buff apply refuses a death spawn buff on a unit whose hit has ended so (see {@link
+   * BattleWorld#isDeathSpawnBuffRefusedAfterKamikaze()}). A shield of its own would take the kill,
+   * which is not modelled.
    *
    * <p>A row with a Kamikaze time only marks its hit ended: it deletes no buff, drains no shield
    * and kills nothing, and its state visit drains its hit points from this tick on, while its hits
@@ -3902,11 +3955,7 @@ public class CharacterEntity extends WorldEntity {
         != 0) {
       return false;
     }
-    if (ability.buff() != null
-        || ability.areaEffectObject() != null
-        || ability.onActivationAction() != null
-        || ability.switchLanes()
-        || ability.activationSpawnCharacter() != null) {
+    if (hasEffect(ability)) {
       return true;
     }
     // An ability that only dashes waits for a reference within its dash range.
@@ -3917,6 +3966,19 @@ public class CharacterEntity extends WorldEntity {
     int squared =
         FixedMath.squaredDistance(getView().getX(), getView().getY(), reference.x(), reference.y());
     return squared <= ability.dashRange() * ability.dashRange();
+  }
+
+  /**
+   * Whether the ability does something as it fires that opens its gate without a dash: it buffs the
+   * unit, creates an area effect, runs an activation action, switches lanes or leaves a character
+   * behind.
+   */
+  private static boolean hasEffect(AbilityData ability) {
+    return ability.buff() != null
+        || ability.areaEffectObject() != null
+        || ability.onActivationAction() != null
+        || ability.switchLanes()
+        || ability.activationSpawnCharacter() != null;
   }
 
   /**
@@ -3981,7 +4043,9 @@ public class CharacterEntity extends WorldEntity {
    * first visit the gate opens, without that tag. A unit without an ability does nothing. An
    * ability whose columns the battle does not model, or that keeps a buff on a unit waiting to
    * cast, is refused, and so is a lane switch for a row that stays visible while it routes across,
-   * which no reference holds.
+   * which no reference holds. So is an ability with none of the effects the gate counts and no
+   * dash: its gate would never open, the request left pending for good, and no row of the tables
+   * has that shape.
    */
   public void requestAbility() {
     AbilityData ability = getData().ability();
@@ -4005,6 +4069,10 @@ public class CharacterEntity extends WorldEntity {
               + " casts "
               + ability.name()
               + " and stays visible as it routes across, which is not modelled");
+    }
+    if (!hasEffect(ability) && ability.dashRange() < 1) {
+      throw new UnsupportedOperationException(
+          name() + " casts " + ability.name() + " with no effect and no dash, not modelled");
     }
     boolean now = abilityGate();
     world.getEvents().abilityRequested(this, now);
@@ -4915,10 +4983,35 @@ public class CharacterEntity extends WorldEntity {
     };
   }
 
-  /**
-   * What a Boss Bandit ability's run on the character asks of the battle: the battle tick, its id,
-   * the target locks and its state; its start and steps are told to the battle's observers.
-   */
+  /** The movement gate and self-lock for the client 17 return warp. */
+  @Override
+  public MegaMinionHeroAbility.ReturnHost megaMinionReturnHost() {
+    return new MegaMinionHeroAbility.ReturnHost() {
+      @Override
+      public int id() {
+        return getId();
+      }
+
+      @Override
+      public TargetLocks locks() {
+        return world.locks();
+      }
+
+      @Override
+      public boolean movementAllowed() {
+        // Client 17 requires an active movement component, positive
+        // buff-scaled movement speed, neither NO_MOVE nor NO_MOVE_ALLOW_ATTRACT.
+        return component(MOVEMENT_SLOT) != null
+            && isActive(MOVEMENT_SLOT)
+            && getBuffs().speed(100) > 0
+            && (getView().getFlags()
+                    & (getView().getFlagBits().noMove()
+                        | getView().getFlagBits().noMoveAllowAttract()))
+                == 0;
+      }
+    };
+  }
+
   @Override
   public BossBanditAbility.Host bossBanditHost(BossBanditAbility action) {
     return new BossBanditAbility.Host() {

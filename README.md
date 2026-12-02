@@ -3,11 +3,14 @@
 [![License](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](LICENSE)
 [![Build](https://github.com/voonhous/crforge/actions/workflows/build-and-test.yml/badge.svg)](https://github.com/voonhous/crforge/actions/workflows/build-and-test.yml)
 [![Java 21](https://img.shields.io/badge/Java-21-orange.svg)](https://adoptium.net/)
-[![16.635.3 coverage](https://img.shields.io/endpoint?url=https%3A%2F%2Fraw.githubusercontent.com%2Fvoonhous%2Fcrforge%2Fbadges%2Fbadge-16.635.3.json)](https://github.com/voonhous/crforge/blob/badges/score-16.635.3.json)
+[![Docs](https://img.shields.io/badge/docs-voonhous.github.io%2Fcrforge-blue.svg)](https://voonhous.github.io/crforge/)
+[![17.456.261206 coverage](https://img.shields.io/endpoint?url=https%3A%2F%2Fraw.githubusercontent.com%2Fvoonhous%2Fcrforge%2Fbadges%2Fbadge-17.456.261206.json)](https://github.com/voonhous/crforge/blob/badges/score-17.456.261206.json)
+
+**[Documentation](https://voonhous.github.io/crforge/)** | [The battle core](https://voonhous.github.io/crforge/battle-core/) | [The RL environment](https://voonhous.github.io/crforge/environment/) | [Python package](python/README.md)
 
 A deterministic Clash Royale battle simulator in Java. Its battle core plays a battle in 50 ms steps on the game's own tables of one data version, and is held tick by tick to battles recorded in the game. A LibGDX debug visualizer plays battles by hand and replays recorded ones. A reinforcement learning environment steps a vector of battles behind flat buffers a Python trainer reads without a copy ([docs/environment.md](docs/environment.md)).
 
-- **Tick-exact**: held tick for tick, with no tolerance, to battles recorded in the game on every data version it supports (16.635.3, on client 16.635.1; [compatibility](docs/compatibility.md)). CI replays the reference battles on each change and fails if any outcome moves; the outcome of each is listed in `conformance/reference-expectations/<version>.json`. A coverage set of tens of thousands of real battles is scored after each merge, and the coverage badge above shows the share that matches to the end ([conformance](conformance/README.md))
+- **Tick-exact**: held tick for tick, with no tolerance, to battles recorded in the game on every data version it supports (17.456.261206, on client 17.456.261206; [compatibility](docs/compatibility.md)). CI replays the reference battles on each change and fails if any outcome moves; the outcome of each is listed in `conformance/reference-expectations/<version>.json`. A coverage set of tens of thousands of real battles is scored after each merge, and the coverage badge above shows the share that matches to the end ([conformance](conformance/README.md))
 - **Fast**: **about 127,000 steps a second** on one thread on real Ladder battles, about 6,300 times the game's own 20 steps a second, headless ([docs/performance.md](docs/performance.md))
 
 <p align="center">
@@ -119,13 +122,13 @@ This opens the replay viewer on a replay file instead of a Ladder battle. You ca
 - a replay file (`.json`): one battle and the plays of both sides
 - a file of many replays, one a line (`.jsonl`, or compressed as `.jsonl.zst` or `.jsonl.gz`): the viewer lists them above the arena, and `[` and `]` open the previous and next
 
-To try the viewer, open the example replay this repository ships, [examples/replays/ladder.json](examples/replays/ladder.json), from the repository root:
+To try the viewer, open an example battle this repository ships, [examples/17.456.261206/battles/scripted_ladder/scenario.json](examples/17.456.261206/battles/scripted_ladder/scenario.json), from the repository root:
 
 ```bash
-./gradlew :desktop:run -Pcrforge.assetSource=<source> --args="--replay $PWD/examples/replays/ladder.json"
+./gradlew :desktop:run -Pcrforge.assetSource=<source> --args="--replay $PWD/examples/17.456.261206/battles/scripted_ladder/scenario.json"
 ```
 
-It is a whole battle the battle core played between the debug screen's two decks with a fixed script, not a battle recorded in the game ([examples](examples/README.md)). The repository ships no recorded replays. The battle core can write any battle it plays as a replay file (`org.crforge.core.battle.replay.ScenarioWriter`), and the environment writes one for a battle that faults ([fault bundles](docs/environment.md#fault-bundles)).
+It is a whole battle the battle core played between the debug screen's two decks with a fixed script. [examples/17.456.261206](examples/README.md) holds it and two more battles, one of them a real Ladder battle, anonymized, each with the game's own trace of it, so you can hold the battle core to them. The battle core can write any battle it plays as a replay file (`org.crforge.core.battle.replay.ScenarioWriter`), and the environment writes one for a battle that faults ([fault bundles](docs/environment.md#fault-bundles)).
 
 A replay plays only on the tables of the data version it was recorded on. When the replay names its data version, the viewer switches to that version if you have built its tables, and refuses the replay with the reason if you have not. Build a version's tables with `-Pcrforge.dataVersion=<version>`. A replay the battle core cannot play in full is refused with every reason, never played in part.
 
@@ -176,11 +179,13 @@ The first run downloads Gradle and the game's files (`cdn` is the opt-in to fetc
 | `env`         | The reinforcement learning environment: a vector of battles behind flat buffers ([docs](docs/environment.md)) |
 | `presentation-api` | What a plugin that draws a battle is given: engine-agnostic, read-only frames, tick by tick. With no plugin, the visualizer draws as always ([docs](docs/architecture.md#presentation-plugins)) |
 | `tables`      | The table decoder: builds the game tables of a data version from the game's files           |
-| `python/`     | The `crforge-env` Python package: the environment's vector and wrappers for Python trainers ([README](python/README.md)) |
+| `python/`     | The `crforge-env` Python package: the environment's vector and wrappers for Python trainers, and a minimal PPO trainer as an example ([README](python/README.md)) |
 
 `core` has no GUI dependencies. `conformance` and `env` depend on `core` only, `desktop` on `core`, `env` and `presentation-api` (and ONNX Runtime, for a model opponent), and `tables` and `presentation-api` on nothing in the project. `python/` is not a Gradle module: it runs the `env` module's installed jars in the JVM. The recorded battles live in a separate game data repository, at the commit `crforge-data.lock` names.
 
 ## Docs
+
+The docs are also published as a site: [voonhous.github.io/crforge](https://voonhous.github.io/crforge/).
 
 | Document                                                     | Description                                                          |
 |--------------------------------------------------------------|----------------------------------------------------------------------|

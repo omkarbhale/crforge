@@ -25,6 +25,8 @@ import org.crforge.core.battle.unit.Standard1v1Battle;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 /**
  * Replays with every field the game client writes, read against the configured tables: its command
@@ -156,8 +158,13 @@ class ReplayScenarioEveryFieldTest {
    * ({@code rnk_sc}).
    */
   private static ObjectNode pathOfLegends(ObjectNode scenario) {
+    return pathOfLegends(scenario, RANKED);
+  }
+
+  /** The knight replay as a Path of Legends battle of the game mode {@code mode}. */
+  private static ObjectNode pathOfLegends(ObjectNode scenario, String mode) {
     ObjectNode battle = (ObjectNode) scenario.path("battle");
-    battle.put("gamemode", 72_000_000 + tables.table("game_modes").row(RANKED).index());
+    battle.put("gamemode", 72_000_000 + tables.table("game_modes").row(mode).index());
     battle.put("gmt", 13);
     battle.put("lvlcap", 16);
     battle.put("trail", -1);
@@ -172,12 +179,17 @@ class ReplayScenarioEveryFieldTest {
   /** The Path of Legends game mode. */
   private static final String RANKED = "Ranked1v1_NewArena";
 
-  @Test
-  void readsAPathOfLegendsReplayAsTheLadderReplayOfTheSameBattle() {
+  /**
+   * Each Path of Legends game mode: the first arena's, and the new arena's from the season of
+   * 2026-11-03, whose row differs from it in the fixed arena only.
+   */
+  @ParameterizedTest
+  @ValueSource(strings = {RANKED, "Ranked1v1_NewArena2"})
+  void readsAPathOfLegendsReplayAsTheLadderReplayOfTheSameBattle(String mode) {
     ScenarioPlan ladder =
         new ReplayScenario(tables).translate(fit(Scenarios.knightWithEveryField()));
     ReplayScenario mapping = new ReplayScenario(tables);
-    ObjectNode scenario = fit(pathOfLegends(Scenarios.knightWithEveryField()));
+    ObjectNode scenario = fit(pathOfLegends(Scenarios.knightWithEveryField(), mode));
 
     assertThat(mapping.survey(scenario)).isEmpty();
     ScenarioPlan plan = mapping.translate(scenario);
@@ -435,6 +447,40 @@ class ReplayScenarioEveryFieldTest {
         .containsEntry("te", "pinned: " + EVENT_ID)
         .containsEntry("trail", ReplayScenario.TRAIL_UNDER_EVENT)
         .containsEntry("battle.event", ReplayScenario.EVENT_CARRIED);
+  }
+
+  @Test
+  void carriesEachPlayersCompetitiveLeagueWithoutChangingTheBattle() {
+    assumeLadderEventsRead();
+    ScenarioPlan without =
+        new ReplayScenario(tables).translate(fit(Scenarios.knightWithEveryField()));
+    ReplayScenario mapping = new ReplayScenario(tables);
+    ObjectNode scenario = fit(Scenarios.knightWithEveryField());
+    // A signed 32-bit data id of the player's competitive league, negative or positive as these
+    // replays write it; the battle never looks it up, so any id stands in for a real one.
+    ArrayNode playerData = (ArrayNode) scenario.path("battle").path("hbd");
+    ((ObjectNode) playerData.get(0)).put(ReplayFormat.COMPETITIVE_LEAGUE_FIELD, -2_000_000_001);
+    ((ObjectNode) playerData.get(1)).put(ReplayFormat.COMPETITIVE_LEAGUE_FIELD, 2_000_000_001);
+
+    assertThat(mapping.survey(scenario)).isEmpty();
+    ScenarioPlan plan = mapping.translate(scenario);
+
+    // The same towers, levels and plays as the replay with no league listed.
+    assertThat(plan.towers()).isEqualTo(without.towers());
+    for (int side = 0; side < 2; side++) {
+      assertThat(plan.deckLevels().get(side)).containsExactly(without.deckLevels().get(side));
+    }
+    assertThat(plan.plays()).isEqualTo(without.plays());
+    assertThat(mapping.mapping().get("battle.hbd[i]." + ReplayFormat.COMPETITIVE_LEAGUE_FIELD))
+        .startsWith("carried: ");
+
+    // A league that is not a signed data id is refused.
+    ((ObjectNode) playerData.get(0)).put(ReplayFormat.COMPETITIVE_LEAGUE_FIELD, "League1");
+    assertThat(new ReplayScenario(tables).survey(scenario))
+        .containsExactly(
+            new ReplayScenario.Refusal(
+                "a competitive league reference that is not a signed data id",
+                "battle.hbd[0]." + ReplayFormat.COMPETITIVE_LEAGUE_FIELD));
   }
 
   @Test
@@ -782,6 +828,114 @@ class ReplayScenarioEveryFieldTest {
             "the game mode " + CHALLENGE + ", whose TripleElixir differs from the Ladder row's");
   }
 
+  /** The classic 1v1 game mode of an event, played under it at the Friendly adjustment. */
+  private static final String SHOWDOWN = "Showdown_Friendly";
+
+  /**
+   * The knight replay as a battle of the Showdown_Friendly mode, as its replays write it: under an
+   * event, the mode's row, tps 0, each deck card at its rarity's tournament level index and the
+   * plays' items fitted to it.
+   */
+  private static ObjectNode showdown(ObjectNode scenario) {
+    underAnEvent(scenario);
+    ObjectNode battle = (ObjectNode) scenario.path("battle");
+    battle.put("gamemode", 72_000_000 + tables.table("game_modes").row(SHOWDOWN).index());
+    battle.put("tps", 0);
+    for (int side = 0; side < 2; side++) {
+      for (JsonNode entry : battle.path("deck" + side).path("sp")) {
+        GameRow card = ScenarioItems.row(tables, entry.path("d").asInt());
+        GameRow rarity = tables.table("rarities").row(card.string("Rarity"));
+        ((ObjectNode) entry).put("l", rarity.intValue("TournamentLevelIndex"));
+      }
+    }
+    return fit(scenario);
+  }
+
+  @Test
+  void readsAShowdownFriendlyBattleAtTheFriendlyLevelsWithTpsZero() {
+    assumeLadderEventsRead();
+    ObjectNode scenario = showdown(Scenarios.knightWithEveryField());
+    ObjectNode battle = (ObjectNode) scenario.path("battle");
+    // Levels the game reads none of under the Friendly adjustment.
+    for (int side = 0; side < 2; side++) {
+      ((ObjectNode) battle.path("hbd").get(side)).put("kt", 1);
+      ((ObjectNode) battle.path("deck" + side).path("sc").get(0)).put("l", 0);
+    }
+    ReplayScenario mapping = new ReplayScenario(tables);
+
+    assertThat(mapping.survey(scenario)).isEmpty();
+    ScenarioPlan plan = mapping.translate(scenario);
+
+    int level = friendlyLevel();
+    for (int side = 0; side < 2; side++) {
+      Standard1v1Battle.Towers towers = plan.towers().get(side);
+      assertThat(towers.kingLevel()).isEqualTo(level);
+      assertThat(towers.level()).isEqualTo(level);
+      List<String> deck = plan.decks().get(side);
+      int[] levels = plan.deckLevels().get(side);
+      for (int i = 0; i < deck.size(); i++) {
+        assertThat(levels[i]).isEqualTo(tournamentLevel(ScenarioItems.card(tables, deck.get(i))));
+      }
+    }
+    assertThat(mapping.mapping())
+        .containsEntry("gmt", "pinned: 16")
+        .containsEntry("tps", "pinned: 0")
+        .containsEntry("cardlvlmin", "pinned: 0")
+        .containsEntry("battle.hbd[i].kt", ReplayScenario.TOWER_LEVEL_UNDER_FRIENDLY);
+  }
+
+  @Test
+  void refusesAShowdownFriendlyBattleWithoutAnEventOrAtAnotherTps() {
+    assumeLadderEventsRead();
+    ObjectNode noEvent = showdown(Scenarios.knightWithEveryField());
+    ObjectNode battle = (ObjectNode) noEvent.path("battle");
+    battle.remove("event");
+    battle.put("gmt", 1);
+    battle.put("te", -1);
+    battle.put("trail", 170_000_000);
+    assertThat(new ReplayScenario(tables).survey(noEvent))
+        .extracting(ReplayScenario.Refusal::feature)
+        .anySatisfy(feature -> assertThat(feature).contains(SHOWDOWN + " without an event"));
+
+    // The mode's replays write tps 0: another value is not what the mode is established on.
+    for (int tps : new int[] {1, 2}) {
+      ObjectNode scenario = showdown(Scenarios.knightWithEveryField());
+      ((ObjectNode) scenario.path("battle")).put("tps", tps);
+      assertThat(new ReplayScenario(tables).survey(scenario))
+          .extracting(ReplayScenario.Refusal::input)
+          .containsExactly("tps=" + tps);
+    }
+  }
+
+  @Test
+  void refusesAChallengeAtTheTpsOfAShowdownFriendlyBattle() {
+    assumeLadderEventsRead();
+    // Each mode is pinned to its own tps: the challenge's 2 is not replaced by the other mode's 0.
+    ObjectNode scenario = challenge(Scenarios.knightWithEveryField());
+    ((ObjectNode) scenario.path("battle")).put("tps", 0);
+
+    assertThat(new ReplayScenario(tables).survey(scenario))
+        .extracting(ReplayScenario.Refusal::input)
+        .containsExactly("tps=0");
+  }
+
+  @Test
+  void refusesAShowdownFriendlyRowThatDiffersFromTheLadderRowInABattleColumn(@TempDir Path folder)
+      throws IOException {
+    assumeLadderEventsRead();
+    GameTables altered =
+        GameData.altered(
+            folder,
+            "game_modes",
+            rows -> ((ObjectNode) rows.path(SHOWDOWN).path("columns")).put("TripleElixir", true));
+    ObjectNode scenario = showdown(Scenarios.knightWithEveryField());
+
+    assertThat(new ReplayScenario(altered).survey(scenario))
+        .extracting(ReplayScenario.Refusal::feature)
+        .containsExactly(
+            "the game mode " + SHOWDOWN + ", whose TripleElixir differs from the Ladder row's");
+  }
+
   @Test
   void readsACaseGeneratedForTheVersionByTheFieldsOfItsGeneratedCases() {
     assumeGeneratedCasesEstablished();
@@ -791,12 +945,14 @@ class ReplayScenarioEveryFieldTest {
     assertThat(mapping.survey(scenario)).isEmpty();
     ScenarioPlan plan = mapping.translate(scenario);
 
-    // No player data gives a king level: each king stands at level 1, the princess towers at
-    // level index 0 at their first level.
+    // No player data gives a king level: each king stands one below its first level, the princess
+    // towers at level index 0 at their first level.
     assertThat(plan.towers())
         .containsExactly(
-            new Standard1v1Battle.Towers("King_PrincessTowers", 1, princessLevel()),
-            new Standard1v1Battle.Towers("King_PrincessTowers", 1, princessLevel()));
+            new Standard1v1Battle.Towers(
+                "King_PrincessTowers", ReplayScenario.GENERATED_KING_LEVEL, princessLevel()),
+            new Standard1v1Battle.Towers(
+                "King_PrincessTowers", ReplayScenario.GENERATED_KING_LEVEL, princessLevel()));
     int item = scenario.path("cmd").get(0).path("c").path("sel").path("pd").asInt();
     assertThat(plan.plays())
         .containsExactly(
@@ -878,20 +1034,64 @@ class ReplayScenarioEveryFieldTest {
   }
 
   @Test
-  void refusesAnExcludedEvolutionOfACardInTheEvolutionSlot() {
+  void readsAnExcludedEvolutionOfAnEvolutionSlotsOwnCardAsNoInputOfItsPlays() {
     assumeExcludedEvolutionsRead();
     Object[] card = deckCardWithAnEvolvedRow();
     ObjectNode scenario = withExcludedEvolutions((int) card[2]);
-    ObjectNode entry =
-        (ObjectNode) scenario.path("battle").path("deck1").path("sp").get((int) card[0]);
-    entry.put("el", 1);
+    ((ObjectNode) scenario.path("battle").path("deck1").path("sp").get((int) card[0])).put("el", 1);
 
-    assertThat(new ReplayScenario(tables).survey(scenario))
-        .contains(
-            new ReplayScenario.Refusal(
-                "an evolution excluded from the battle in an evolution slot, whose plays the"
-                    + " battle core would build evolved",
-                "battle.deck1.sp: " + card[1]));
+    // The game's client builds the card's own plays as the evolution slot's count gives them,
+    // whatever the list says: only an evolved Mirror's repeat of a card reads it.
+    assertThat(new ReplayScenario(tables).survey(scenario)).isEmpty();
+  }
+
+  @Test
+  void readsTheMirrorInTheEvolutionSlotWithItsOwnEvolvedRowExcluded() {
+    assumeExcludedEvolutionsRead();
+    // The Mirror's evolved row, read from the tables, listed as the replays of client 16.635.1
+    // list it.
+    GameRow mirror = new ReplayScenario(tables).find(Scenarios.MIRROR).orElseThrow();
+    GameTable evolvedCards = tables.table("spells_evolved");
+    List<String> evolved =
+        mirror.value("EvolvedSpells") != null && mirror.value("EvolvedSpells").isArray()
+            ? mirror.strings("EvolvedSpells")
+            : List.of(mirror.string("EvolvedSpells"));
+    assumeTrue(evolvedCards.has(evolved.get(0)), "the Mirror has no evolved row in these tables");
+    ObjectNode scenario =
+        withExcludedEvolutions(
+            Integer.parseInt(evolvedCards.id()) * ReplayScenario.IDS_PER_TABLE
+                + evolvedCards.row(evolved.get(0)).index());
+    // The Mirror, in the evolution slot, in place of the last card of side 1's deck.
+    ((ObjectNode) scenario.path("battle").path("deck1").path("sp").get(Scenarios.DECK.length - 1))
+        .put("d", Scenarios.MIRROR)
+        .put("el", 1);
+
+    // The list holds no evolved row of another card of the deck, which an evolved Mirror would
+    // repeat, so it changes no item of the battle.
+    assertThat(new ReplayScenario(tables).survey(scenario)).isEmpty();
+  }
+
+  @Test
+  void readsEachSidesExcludedEvolutionsIntoThePlanBesideAnEvolvedMirrorThatMayRepeatThem() {
+    assumeExcludedEvolutionsRead();
+    Object[] card = deckCardWithAnEvolvedRow();
+    ObjectNode scenario = withExcludedEvolutions((int) card[2]);
+    // Side 0 lists none; side 1 lists the card's evolved row.
+    ((ObjectNode) scenario.path("battle").path("hbd").get(0))
+        .putArray(ReplayFormat.EXCLUDED_EVOLUTIONS_FIELD);
+    // The Mirror, in the evolution slot, in place of another card of side 1's deck.
+    int other = (int) card[0] == Scenarios.DECK.length - 1 ? 0 : Scenarios.DECK.length - 1;
+    ((ObjectNode) scenario.path("battle").path("deck1").path("sp").get(other))
+        .put("d", Scenarios.MIRROR)
+        .put("el", 1);
+    ReplayScenario mapping = new ReplayScenario(tables);
+
+    // An evolved Mirror of side 1 repeats the card as itself, as the player's client builds it
+    // from its side's list: the battle carries each side's list into the match.
+    assertThat(mapping.survey(scenario)).isEmpty();
+    String evolved = mapping.find((int) card[2]).orElseThrow().name();
+    assertThat(mapping.translate(scenario).excludedEvolutions())
+        .containsExactly(List.of(), List.of(evolved));
   }
 
   @Test
