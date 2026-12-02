@@ -37,7 +37,7 @@ class ReplayFormatTest {
 
   @Test
   void readsEveryDataVersionOfClient16_635_1sReplaysBy16_402_18sFieldsAndTheExcludedEvolutions() {
-    for (String version : GameVersions.CLIENT_16_635_1_DATA) {
+    for (String version : GameVersions.CLIENT_16_635_13_DATA) {
       ReplayFormat format = ReplayFormat.of(version).orElseThrow();
 
       assertThat(format.dataVersion()).isEqualTo(version);
@@ -60,7 +60,7 @@ class ReplayFormatTest {
               "playerData")
           .isEqualTo(ReplayFormat.V16_402_18);
       // The card level minimum is read and seb carried, neither pinned any more; the trail progress
-      // is carried.
+      // and the competitive league are carried.
       Map<String, String> pins = new LinkedHashMap<>(ReplayFormat.V16_402_18.battlePins());
       pins.remove(ReplayFormat.CARD_LEVEL_MIN_FIELD);
       pins.remove(ReplayFormat.SEB_FIELD);
@@ -71,7 +71,9 @@ class ReplayFormatTest {
           .hasSize(ReplayFormat.V16_402_18.battleCarried().size() + 1);
       assertThat(format.playerData())
           .containsExactlyElementsOf(
-              with(ReplayFormat.V16_402_18.playerData(), ReplayFormat.TRAIL_PROGRESS_FIELD));
+              with(
+                  with(ReplayFormat.V16_402_18.playerData(), ReplayFormat.TRAIL_PROGRESS_FIELD),
+                  ReplayFormat.COMPETITIVE_LEAGUE_FIELD));
     }
     assertThat(ReplayFormat.V16_402_18.excludedEvolutions()).isFalse();
     assertThat(ReplayFormat.V14_593_1.excludedEvolutions()).isFalse();
@@ -90,7 +92,7 @@ class ReplayFormatTest {
   void readsEveryDataVersionOfClient16_635_1sGeneratedCasesByThe14_593_1Fields() {
     // Client 16.635.1 reads a generated case as client 16.402.17 does: the fields its replays add
     // beyond 14.593.1's (the request lists, the header switches, each king level 1) change nothing.
-    for (String version : GameVersions.CLIENT_16_635_1_DATA) {
+    for (String version : GameVersions.CLIENT_16_635_13_DATA) {
       ReplayFormat format = ReplayFormat.generated(version).orElseThrow();
 
       assertThat(format.dataVersion()).isEqualTo(version);

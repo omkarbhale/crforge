@@ -38,8 +38,14 @@ __pycache__/
 venv/
 .venv/
 
+# Run folders of the example trainer (python/examples/ppo.py): local files, never committed
+runs/
+
 # Fault bundles of the environment (docs/environment.md): local files of a run, never committed
 fault-bundles/
+
+# The documentation site, as mkdocs build writes it (mkdocs.yml)
+site/
 
 # Backup files
 *.bak

@@ -1,12 +1,16 @@
+---
+description: 'The engine of crforge, a Clash Royale battle simulator: its package layout, one 50 ms step and the entity tick, when a player''s command runs, the tests and the game data, what is covered and the roadmap.'
+---
+
 # The battle core
 
 The battle core (`org.crforge.core.battle`) is crforge's engine. It only takes in behaviour that is established, and every class in it says which parts are settled and which are not. Run `./gradlew :core:fidelityReport` to see how far that has come.
 
 It reads the game's own tables of one data version and is held tick by tick to battles recorded in the game (see [Game Tables and Reference Battles](game-tables.md)). The debug visualizer runs on it (see [Debug Visualizer](architecture.md#debug-visualizer)), and so does the reinforcement learning environment (see [The Environment](environment.md)).
 
-The battle rules follow game client 16.635.1 (`GameVersions.CLIENT_16_635_1`) since 2026-10-28, and the battle refuses tables of a data version that client does not run (`BattleWorld.requireModelled`; see [Compatibility](compatibility.md)). Before that they followed client 16.402.17, and a comparison with 16.402.17 on this page dates from that move.
+The battle rules follow game client 16.635.13 (`GameVersions.CLIENT_16_635_13`) since 2026-11-19, and the battle refuses tables of a data version that client does not run (`BattleWorld.requireModelled`; see [Compatibility](compatibility.md)). From 2026-10-28 they followed client 16.635.1, whose rules 16.635.13 keeps, so a rule this page names as client 16.635.1's holds for 16.635.13 too. Before that they followed client 16.402.17, and a comparison with 16.402.17 on this page dates from that move.
 
-The reference battles, listings and coverage sets this page cites (`golden-gaps-v1`, `tv-replays-v3`, the `*-v1` listings, the `card_*` cases and the others) were first recorded on the 16.402.x data versions, played on client 16.402.17. Each reference listing has since been recorded again under its own name on 16.635.3, the game's own recordings of the same scenarios on the 16.635.3 tables, and CI holds those to `conformance/reference-expectations/16.635.3.json`; the coverage set CI scores is one of 16.635.3's own battles. A rule this page marks as client 16.635.1's own and held by no reference yet rests on the unit tests until a recording reaches it.
+The reference battles, listings and coverage sets this page cites (`golden-gaps-v1`, `tv-replays-v3`, the `*-v1` listings, the `card_*` cases and the others) were first recorded on the 16.402.x data versions, played on client 16.402.17. Each reference listing has since been recorded again under its own name on 16.635.3, and again on 16.635.8, the game's own recordings of the same scenarios on each version's tables. CI holds the 16.635.8 ones to `conformance/reference-expectations/16.635.8.json` and scores 16.635.8's coverage set; 16.635.3 left CI with client 16.635.1's range, and its numbers on this page date from then. A rule this page marks as client 16.635.1's own and held by no reference yet rests on the unit tests until a recording reaches it.
 
 crforge began with an engine written from observation and a reference port, which the fidelity ledger listed almost entirely as a guess. The battle core was grown beside it a milestone at a time and replaced it; that engine and its card data are gone.
 
@@ -47,7 +51,7 @@ The tables below say what each of those classes is, package by package. `unit/`,
 | `ExpressionEvaluator` | the stack machine that runs them over 32-bit integers |
 | `Expression` | one compiled expression: its words and its stack depth |
 | `ExpressionEnvironment` | what an expression's symbols name and what each call answers |
-| `BattleFunctions` | the 47 names of the battle's functions, their ids and argument counts |
+| `BattleFunctions` | the 59 names of the battle's functions, their ids and argument counts |
 | `Builtins` | the functions every expression may call whatever its environment: min, max, abs, clamp, select and the two logarithms |
 | `ExpressionException` | a string the expression compiler refuses |
 
@@ -90,7 +94,7 @@ The tables below say what each of those classes is, package by package. `unit/`,
 | `Hand` | four slots, the queue and the refill cooldown |
 | `DeckShuffle` | the order a deck is dealt in, from one draw of the battle's source |
 | `MatchCard` | what the match reads of a card: its cost and its opening-hand columns |
-| `MirrorItem` | the card item a Mirror play carries: the card it repeats, the level it is played at and its cost |
+| `MirrorItem` | the card item a Mirror play carries: the card it repeats, the level it is played at and its cost, and the Mirror's own evolution field and count |
 | `SpellVariant` | a card played as one of its options (the Merge Maiden's mounted or on-foot maiden), picked from the king's elixir as the play is given |
 | `VariantItem` | the card item a variant card's play carries: the option picked, its cost and the card's deck index |
 
@@ -128,7 +132,7 @@ The tables below say what each of those classes is, package by package. `unit/`,
 | `TargetIndicatorAttack` | lasts on a character, marks the nearest enemy in its ring with a signal and shoots a projectile at the signal's point a delay later |
 | `TargetIndicatorHost` | what a target indicator attack asks of the battle around its character |
 | `Heal` | heals its owner by its value, with its over-heal percentage |
-| `Kill` | schedules its kill action on its owner, then kills it with the cause as killer |
+| `Kill` | schedules its kill action on its owner, then kills it with the cause as killer; refuses an area effect owner, which the game ends instead |
 | `DamageType` | the switches a typed hit's pipeline runs, and the actions it runs after a hit |
 | `DealDamage` | queues a typed hit on its owner, with the cause as its source |
 | `InertAction` | a row that changes nothing the simulation reads: an inert class, an effect or a forced animation; an effect that loops keeps a run |
@@ -368,16 +372,19 @@ A player's command does not run when the player gives it. The game client stamps
   - For an ability command: the run's gates, its elixir gate setting the promised costs aside.
 
   A command that passes promises its cost until its run, or, refused at its run, until 60 steps after its giving. An ability command's run releases its promise before its gates.
+
 - **Where a tapped card goes.** The player's screen does not send the point the card was dropped at. On the drop the client runs the placement search, the same one the run makes, against the battle as it stands at that moment. The command carries the tile the search found: the nearest tile the card may take (for a troop, a tile of its own half or of an open pocket, never on a tower's or building's footprint), at the tile's centre, or a building's tile corner.
 
-  A troop dropped in the enemy half, on the river, on a tile the map check refuses or inside a building is moved before anything is sent, not refused. A drop is cancelled, with nothing sent, only when the search finds no tile, when the card is dragged back over the hand, or when the client's try refuses it. Since the command already carries a legal tile, the try's map check does not refuse a play the screen made.
+  A troop dropped in the enemy half, on the river, on a tile the map check refuses or inside a building is moved before anything is sent, not refused. A drop is cancelled, with nothing sent, only when the search finds no tile, when the card is dropped back over the hand, beyond the player's own back edge of the arena, or when the client's try refuses it. The screen tests that edge on the dropped point before its search: it cancels a point before the start of the arena's length for side 0, and at or past its end for side 1. The game would also cancel a band of the player's own back rows as wide as an edge margin, but no data sets that margin, so it is 0 and no point on the arena is cancelled. This comes from the screen's handling: no recording holds it, as recordings hold only the plays that were sent. Since the command already carries a legal tile, the try's map check does not refuse a play the screen made.
 
   At the run the placement search runs again from the tile sent. That moves it only if the board changed in the 20 steps between: a pocket opened or closed or a building placed or destroyed. The recordings agree: every play of the live Ladder battles in the coverage sets of 16.402.19 and 16.402.21, about 820,000, is sent on a tile centre or a building's tile corner.
+
 - **The earliest play.** A card play is refused while the battle's tick counter is below the game mode's start cooldown. That is the game mode row's `BattleStartCooldown` in milliseconds over 50, or, where the row leaves it empty, the global `LOGIC_BATTLE_START_COOLDOWN` over 50. Ladder and Ranked1v1_NewArena leave the column empty and the global is 4500 ms in 16.402.18, 16.402.19, 16.402.21 and 16.635.3. So a play can be given from tick counter 90 (4.5 seconds) and runs at 110 at the earliest.
 
   The play checks it among its own gates, after the card's hand slot and before the elixir, with code 22. It does so in the client's try at the giving, so a card dropped earlier is refused and nothing is sent, and again at the run. An ability command has no such gate. Whether the screen also holds the hand back during this time is not established.
 
   No live Ladder battle of the coverage sets, 11,733 battles, gives its first play before tick 103. Some reference battles give a play at tick 80, which a player's client would refuse, but those run at tick 100, after the cooldown, and are placed.
+
 - **What the run checks.** The battle checks the play again at its run and only then spends the elixir and moves the card to the back of the queue. A play refused at its run changes nothing. It is not retried.
 - **Several waiting commands.** A player may give another command while one is waiting. The client sets no limit beyond the elixir check. Captured Ladder battles have up to three commands of one side waiting at once, and two given on the same tick.
 - **When the next card joins the hand.** A play takes its card out of the hand at its run, not at its giving: until then the card stays in its slot, offered by no screen (above). At the run the card goes to the back of the queue, and the empty slot takes the queue's front once the hand's refill cooldown has run out (`Hand`). The cooldown counts down 50 ms a step and restarts only when a slot is refilled, at the timeline's next-card cooldown (`NextSpellCooldownMS`, by the battle's time). So a play run a cooldown or more after the last refill gets its next card on the step of its run, and one run sooner leaves its slot empty for the rest of the cooldown. Both hands are observed on every tick of every reference and coverage battle, which all match. In the first 1,000 battles of the 16.635.3 coverage set, each of 64,132 plays names a card in its side's hand on the tick before its giving, never a card of the queue. What an agent is shown of it, and what the screen does as a new card arrives (it holds none back), are in [The hand after a play](environment.md#the-hand-after-a-play).
@@ -390,7 +397,7 @@ The recordings agree: every command of every reference battle and coverage battl
 In the battle core `Standard1v1Battle.PLAY_DELAY_TICKS` is the 20. A player or an agent of the battle core gives its commands through `PlayerCommands`, as a player's client does:
 
 - `playCard` plays a deck card, a Mirror or a variant card, from a hand slot.
-- `useAbility` names a unit of its side by its name: one a play of its side made, or a live champion one of its king's champion slots follows that the play did not make itself (the Barb Log hero, which its barrel lets out), which the command names by its game object id, as a replay's does.
+- `useAbility` names the unit whose ability it uses, by its game object id as the game's own command does, or by the name of a play of its side that made it. A champion slot's unit is `championUnit`: the unit of the play the slot follows, or, for a champion an action spawned (the Goblins hero's banner, the Barbarian Barrel hero's barbarian), the live character the slot follows. No play lists those two, so only the object id names them.
 
 Both stamp the command with the tick counter, or 1 at tick 0, and queue it to run 20 steps after the stamp. They first try it as the client does, returning a `Giving` that names the refusal (`Refusal`, with the command's own code) or the given and run ticks, the cost promised and, for a play, the point sent. A refused giving changes nothing.
 
@@ -399,6 +406,8 @@ Both stamp the command with the tick counter, or 1 at tick 0, and queue it to ru
 A play is sent as the screen sends it. `playCard` runs the play's own placement search (`Standard1v1Battle.searchPlacement`, the search the run makes, with no map check before it) on the dropped point against the battle as it stands, and the command carries the tile found. So a troop dropped in the enemy half, on the river, on a tower, off the map or on a cell the map check refuses is moved, and a spell is sent on its tile's centre.
 
 It refuses a play only when the search finds no tile (`NO_TILE`, the screen's, with no code). On the standard arena that is a Mirror while its king has no last card, as the search places a Mirror as the king's last card.
+
+Before all of that, a point beyond the side's own back edge of the arena (y below 0 for side 0, y at or past the arena's length for side 1, the length read from the battle's tile map) is refused as `NO_TILE` too, with no search, no try and no cost worked out, as the screen cancels such a drop over the hand. A point beyond the width or beyond the enemy's edge is still moved by the search.
 
 The try of a play is:
 
@@ -420,10 +429,19 @@ Each command given promises its cost until its run places it, or, a play refused
 
 Besides the client's try, the screen does not offer a card while a play of it from the same hand slot waits (`CARD_PENDING`). No recorded Ladder battle plays a card while a play of the same card of its side waits, though tens of thousands of plays are given while another play of their side waits.
 
+#### Refused as not modelled at the giving
+
+Some plays the client's try passes would be refused as not modelled at their run, which halts the battle in that step. When the battle already knows this at the giving, `playCard` refuses the play there instead, with an `UnsupportedOperationException` and nothing given: no cost promised, no command queued. It uses the same checks the run makes (`Standard1v1Battle.checkGiving`), and the run keeps them too.
+
+- A Mirror and another play of its side given in the same tick, in either order: the one given second is refused.
+- A play of an evolution slot's card, a Mirror there included, while another play of it is due before its run, or after a play of it was refused at its placement. Through `PlayerCommands` alone the screen already refuses the first (`CARD_PENDING`) and the second cannot happen on the standard arena, so these are reached only beside a play queued on the battle directly.
+
+`tryCard` and `searchCards` refuse such a play the same way, so a slot's try shows it before anything is given.
+
 #### Trying without giving
 
-- `tryCard` makes the same checks without a point and without giving anything, for a hand slot's availability (the desktop hand, an agent's mask). It does not run the search, which finds a tile from every point of the standard arena, but refuses a Mirror whose king has no last card as `NO_TILE`.
-- `tryAbility` tries an ability command naming a unit the same way, with the same gates and refusals as `useAbility` and nothing given (an agent's mask of a champion's button).
+- `tryCard` makes the same checks without a point and without giving anything, for a hand slot's availability (the desktop hand, an agent's mask). It does not run the search, which finds a tile from every point of the standard arena, but refuses a Mirror whose king has no last card as `NO_TILE`. Having no point, it leaves out the own-edge cancel, which no point on the arena meets, so a mask of arena tiles built from it agrees with `playCard`.
+- `tryAbility` tries an ability command naming a unit the same way, by object id or by name, with the same gates and refusals as `useAbility` and nothing given (an agent's mask of a champion's button).
 - `promised` reads the costs a side holds back.
 
 Where a card would land is read the same way, changing nothing:

@@ -240,7 +240,7 @@ public abstract class WorldEntity extends BattleEntity implements ActionOwner, S
 
   /**
    * The attack keys a reflecting entity has dealt its damage back for, never cleared: each the
-   * attack count and id of the one it struck back, the attacker or the parent it rides on.
+   * attack count and id of the one the reflect keyed the hit by (see {@link #reflectOnce}).
    */
   private final List<Long> reflectedKeys = new ArrayList<>();
 
@@ -267,7 +267,8 @@ public abstract class WorldEntity extends BattleEntity implements ActionOwner, S
    * @param data the entity's published columns
    * @param view the entity as the grid sees it
    * @param targetingConfig the entity's targeting columns
-   * @param level the entity's level, counted from 1
+   * @param level the entity's level, counted from 1; a king tower's may be 0, one below its
+   *     rarity's first level
    */
   protected WorldEntity(
       BattleWorld world,
@@ -335,7 +336,13 @@ public abstract class WorldEntity extends BattleEntity implements ActionOwner, S
       selection.setDeprioritizingBuffCarrier(
           candidate -> world.entityOf(candidate.getEntity()).getBuffs().carries(ranked));
     }
-    this.packedLevel = PackedLevel.fromLevel(level, data.rarity());
+    // A king tower's level is packed as the battle's setup packs it, with no floor, so a king
+    // level of 0 stands one step below the rarity's first level; every other row's is re-based on
+    // its rarity from a Common level.
+    this.packedLevel =
+        data.king()
+            ? PackedLevel.king(level, data.rarity())
+            : PackedLevel.fromLevel(level, data.rarity());
     targetView.setPendingDamageKey(packedLevel);
     ScalingGlobals globals = ScalingGlobals.standard();
     int maximum =
@@ -569,12 +576,13 @@ public abstract class WorldEntity extends BattleEntity implements ActionOwner, S
 
   /**
    * Lists the attack a hit on this reflecting entity came from, by the attack count and id of the
-   * one struck back - the source, or the parent it rides on, so every shot of a parent's riders is
-   * the parent's current attack: true the first time, when the reflect deals its damage, and false
-   * for every later hit of the same attack.
+   * one the reflect keys it by - on client 17 the hit's source, a rider for its own shot; before it
+   * the one struck back, the parent a rider rides on, so every shot of a parent's riders is the
+   * parent's current attack: true the first time, when the reflect deals its damage, and false for
+   * every later hit of the same attack.
    */
-  boolean reflectOnce(WorldEntity struck) {
-    long key = ((long) struck.getAttackCount() << 32) | (struck.getId() & 0xffffffffL);
+  boolean reflectOnce(WorldEntity keyed) {
+    long key = ((long) keyed.getAttackCount() << 32) | (keyed.getId() & 0xffffffffL);
     if (reflectedKeys.contains(key)) {
       return false;
     }
@@ -1500,16 +1508,35 @@ public abstract class WorldEntity extends BattleEntity implements ActionOwner, S
    * entity is hidden, with no dedupe id and no heading.
    */
   DamageResult takeDamageOverTime(int damage, SpawnHost source) {
+    return takeDamageOverTime(damage, source, null);
+  }
+
+  /** The guards client 17 asks before adding a typed hit to the queue. */
+  boolean acceptsTypedDamage(boolean passesHidden) {
+    DamageQueries queries = damageQueries(passesHidden);
+    return hitPoints != null
+        && !queries.damageForbidden()
+        && !queries.hidden()
+        && !queries.immune()
+        && !queries.untouchable();
+  }
+
+  /** Client 17's type skips the second protection reduction at the entry. */
+  DamageResult takeDamageOverTime(int damage, SpawnHost source, BuffDamage type) {
     if (hitPoints == null) {
       return DamageResult.NOTHING;
     }
     int shieldBefore = hitPoints.getShield();
     // A character or tower that applied the buff counts its hits.
+    DamageQueries queries =
+        damageQueries(
+            type != null && type.damagesHidden(),
+            source instanceof WorldEntity dealer ? dealer : null,
+            false);
     DamageResult result =
-        DamageApplication.overTime(
-            hitPoints,
-            damage,
-            damageQueries(false, source instanceof WorldEntity dealer ? dealer : null, false));
+        type == null
+            ? DamageApplication.overTime(hitPoints, damage, queries)
+            : DamageApplication.settledTypedHit(hitPoints, damage, 0, 0, 0, queries);
     shieldHit(damage, shieldBefore, source);
     refreshHitPoints();
     return result;
@@ -1654,6 +1681,31 @@ public abstract class WorldEntity extends BattleEntity implements ActionOwner, S
   void takeHeal(int amount, int overHealPercent) {
     Healing.heal(hitPoints, amount, overHealPercent, data.king());
     refreshHitPoints();
+  }
+
+  /** Client 17 never lowers existing over-heal when a lower-cap heal arrives. */
+  void takeTypedHeal(int amount, int maxHealPercent) {
+    Healing.typedHeal(hitPoints, amount, maxHealPercent, data.king());
+    refreshHitPoints();
+  }
+
+  @Override
+  public void queueHeal(ActionOwner cause, HealType type, int added) {
+    int amount = type.amount(getTargetView().crownTower()) + added;
+    if (type.levelScaling() && cause != null) {
+      // Client 17 uses the cause's level/rarity and adds the
+      // expression before scaling. A missing cause is Common level zero.
+      amount =
+          LevelScaling.scale(
+              ScalingGlobals.standard(),
+              amount,
+              cause.actionPackedLevel(),
+              ScalingMode.CARD_DAMAGE,
+              cause instanceof AreaEffectEntity area
+                  ? area.getData().rarity()
+                  : cause.actionRarity());
+    }
+    world.getHits().queueActionHeal(this, amount, type.maxHealPercent());
   }
 
   void refreshHitPoints() {
@@ -2571,37 +2623,20 @@ public abstract class WorldEntity extends BattleEntity implements ActionOwner, S
   }
 
   /**
-   * Gives the entity's reference up, as a taunt's end does.
+   * Gives the entity's reference up, as a taunt's end does: the taunt's own call of the setter with
+   * no reference. The setter's path for no reference asks a dasher to resume, and the resume runs
+   * there and then, inside the taunt's run: the moving state is asked for in the holder's run pass,
+   * on the step the taunt lets go. The request does not wait for the targeting visit's outcome,
+   * which is cleared as the next visit begins: a standing dasher whose taunt ends would otherwise
+   * go on standing.
    *
    * @param keepWindUp true to keep the wind-up as it is, as the end of its duration does
    */
   void tauntDrop(boolean keepWindUp) {
-    tauntGiveUp(keepWindUp, false);
-  }
-
-  /**
-   * Gives the entity's reference up as a unit's taunt step does once its forced object is captured:
-   * the wind-up kept and the setter's re-check skipped.
-   */
-  void tauntRelease() {
-    tauntGiveUp(true, true);
-  }
-
-  /**
-   * A taunt's own call of the setter with no reference. The setter's path for no reference asks a
-   * dasher to resume, and the resume runs there and then, inside the taunt's run: the moving state
-   * is asked for in the holder's run pass, on the step the taunt lets go. The request does not wait
-   * for the targeting visit's outcome, which is cleared as the next visit begins: a standing dasher
-   * whose taunt ends would otherwise go on standing.
-   *
-   * @param keepWindUp true to keep the wind-up as it is
-   * @param skipRecheck true to skip the setter's re-check
-   */
-  private void tauntGiveUp(boolean keepWindUp, boolean skipRecheck) {
     TargetingOutcome outcome = new TargetingOutcome();
     outcome.setRoutePreparer(selection.getOutcome().getRoutePreparer());
     ReferenceSetter.setReference(
-        getTargeting(), null, false, keepWindUp, skipRecheck, selection, outcome);
+        getTargeting(), null, false, keepWindUp, false, selection, outcome);
     if (outcome.isResumeRequested()) {
       resumeAfterDrop();
     }
@@ -3066,12 +3101,20 @@ public abstract class WorldEntity extends BattleEntity implements ActionOwner, S
     return sequence.entryAt(targeting.getAttackSequenceIndex()).meleePushbackAll();
   }
 
+  /**
+   * The damage of the entity's next hit at its level, a special hit's aside: the row's own, or in
+   * an order of two or more the entry at the attack sequence index's, unless that entry leaves its
+   * Damage out (-1), when the row's own stands.
+   */
   int attackDamage() {
     AttackSequence sequence = data.attackSequence();
     if (!sequence.replacesAttack()) {
       return damage;
     }
     AttackSequence.Entry entry = sequence.entryAt(targeting.getAttackSequenceIndex());
+    if (entry.damage() == AttackSequence.Entry.ROW_DAMAGE) {
+      return damage;
+    }
     ScalingGlobals globals = ScalingGlobals.standard();
     ProjectileData projectile = entry.projectile();
     return LevelScaling.damage(
@@ -3295,14 +3338,12 @@ public abstract class WorldEntity extends BattleEntity implements ActionOwner, S
           "a damage that reaches hidden units reaches " + name() + ", which is not modelled");
     }
     int shieldBefore = hitPoints.getShield();
+    DamageQueries queries = damageQueries(passesHidden, dealer, true, null, cause, reflected);
     DamageResult result =
-        DamageApplication.damage(
-            hitPoints,
-            amount,
-            0,
-            directionX,
-            directionY,
-            damageQueries(passesHidden, dealer, true, null, cause, reflected));
+        world.isSettleTypedDamageAtQueue()
+            ? DamageApplication.settledTypedHit(
+                hitPoints, amount, 0, directionX, directionY, queries)
+            : DamageApplication.damage(hitPoints, amount, 0, directionX, directionY, queries);
     shieldHit(amount, shieldBefore, cause);
     refreshHitPoints();
     return result;

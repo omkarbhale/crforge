@@ -179,7 +179,8 @@ final class ProjectileFlight {
     // A target routing across the arena from its ability is let go here, under a row that allows
     // it: the target's reset hook runs, as entering that state runs it, and the projectile flies on
     // to its aim. A projectile launched in the step its target starts across meets it so, as the
-    // entry's run of the hook came before it joined the battle.
+    // entry's run of the hook came before it joined the battle. A hooking projectile that lets go
+    // so has lost its target, and the test below ends it on this same step.
     if (p.getTarget() instanceof CharacterEntity unit
         && unit.getView().getState() == GridEntityState.INGAME_PATHFIND
         && data.allowResetTarget()) {
@@ -215,11 +216,9 @@ final class ProjectileFlight {
       WorldEntity target = p.getTarget();
       // A target someone else holds a lock on keeps out of the hook too: arriving on this step the
       // projectile does not hook it but ends as an ordinary arrival. The lock is asked again on
-      // each step; only the arrival's and a hooked step's answer count.
+      // each step; only the arrival's and a hooked step's answer count, so a lock gone by the
+      // arrival leaves the hook as any other.
       boolean held = world.hookTargetHeld(p);
-      if (held && !p.isHooked()) {
-        p.markTargetHeldInFlight();
-      }
       if (p.isHooked()) {
         if (p.getOwner().getView().getState() == GridEntityState.FOLLOWING_REMOVED_BUILDING) {
           // A hook on a building stands and drags its owner instead.
@@ -227,8 +226,12 @@ final class ProjectileFlight {
           dragsOwner = true;
         } else {
           if (held) {
-            // A pulled target someone else now holds is let go at once.
-            world.refuseLockedHook(p);
+            // A pulled target someone else now holds is let go at once: it no longer follows the
+            // hook, which is released, and the step goes on as any hooked step. A step that
+            // arrives back so ends as an ordinary arrival, the lock's answer keeping it from the
+            // hooked one: released again, which changes nothing, it lands at its aim and impacts.
+            world.letGoOfHeldTarget(p);
+            p.release();
           }
           if (target != null && data.dragBackAsAttractor()) {
             speed = attracted(target, speed, BattleWorld.HOOK_PULL_SPEED_FLOOR);
@@ -467,11 +470,6 @@ final class ProjectileFlight {
         p.release();
         impact(p, world);
       } else {
-        if (p.isTargetHeldInFlight()) {
-          // Held on an earlier step and no longer: the hook would take it, but no reference
-          // holds an arrival after the lock is gone.
-          world.refuseHookAfterLock(p);
-        }
         hook(p, world);
       }
       return;
@@ -499,6 +497,7 @@ final class ProjectileFlight {
     // The enchanting copies it carries change both damages, after the hit id is taken.
     int damage = p.listenedDamage(p.damage(), hitId, false, p.getTarget());
     int towerDamage = p.listenedDamage(p.towerDamage(), hitId, true, p.getTarget());
+    refuseBoxArea(p, damage, towerDamage);
     ProjectileChain chain = p.getChain();
     // A deflected projectile of a chain lands at its aim, the point it was sent at, not its ring
     // point.
@@ -516,6 +515,7 @@ final class ProjectileFlight {
     boolean buffFirst = data.applyBuffBeforeDamage() && data.targetBuff() != null;
     if (data.radius() >= 1) {
       if (buffFirst) {
+        refuseGroupedAreaBuff(p);
         world.projectileAreaBuff(p, px, py);
       }
       areaImpact(p, world, px, py, damage, towerDamage, hitId);
@@ -553,6 +553,54 @@ final class ProjectileFlight {
         p.hop(next);
       }
     }
+  }
+
+  /**
+   * Refuses an impact whose area is a box and that would act on what the area holds. A row with a
+   * RadiusY makes the area of its impact a box, its Radius across the arena and its RadiusY along
+   * it; the impact here only knows the circle of the Radius. So an impact of such a row that deals
+   * damage, pushes, applies its target buff or makes an area effect is not modelled. One that does
+   * none of these lands as before: the Log's and the Barbarian Barrel's thrown projectiles set a
+   * RadiusY and only spawn their rolling bodies at their impact.
+   */
+  private static void refuseBoxArea(ProjectileEntity p, int damage, int towerDamage) {
+    ProjectileData data = p.getData();
+    if (data.radiusY() < 1) {
+      return;
+    }
+    if (damage >= 1
+        || towerDamage >= 1
+        || data.pushback() >= 1
+        || data.targetBuff() != null
+        || data.spawnAreaEffectObject() != null) {
+      throw new UnsupportedOperationException(
+          data.name()
+              + " has a RadiusY, which makes its impact's area a box, and its impact deals damage,"
+              + " pushes, applies a buff or makes an area effect, which is not modelled");
+    }
+  }
+
+  /**
+   * Refuses the target buff a projectile of a group applies before its damage on the circle of its
+   * impact. The group is a wave of Arrows (its chain) or a volley its launcher links into one
+   * (GroupProjectiles, the Princess's arrows). The game buffs such an impact's circle through the
+   * group: an undeflected projectile's victims must also stand in the group's own circle, and the
+   * group keeps a list of the objects the buff has reached, apart from the list of those its damage
+   * has hit, so a later projectile of the group buffs none of them again. The buff pass here reads
+   * neither, so it would buff them again. No shipped projectile of a group, Arrows' or one of a
+   * Hunter's or a Princess's volley, applies its buff before its damage, so no battle meets this.
+   */
+  private static void refuseGroupedAreaBuff(ProjectileEntity p) {
+    if (p.getChain() == null && !p.isGrouped()) {
+      return;
+    }
+    ProjectileData data = p.getData();
+    throw new UnsupportedOperationException(
+        data.name()
+            + " is a projectile of a group whose impact applies its TargetBuff "
+            + data.targetBuff()
+            + " before its damage on its Radius; the game bounds that buff by the group's circle"
+            + " and lists the objects it reached for the whole group, which is not modelled");
   }
 
   /**
@@ -614,33 +662,37 @@ final class ProjectileFlight {
                 ? new AreaDamage.Chain(0, 0, 0, chain.getHitIds())
                 : new AreaDamage.Chain(
                     chain.getX(), chain.getY(), chain.getRadius(), chain.getHitIds());
-    AreaDamage.damage(
-        p.areaOwner(),
-        entities,
-        area,
-        shared,
-        ValidatorQueries.standard1v1(),
-        new AreaDamage.Queries() {
-          // A hidden victim, and one the area's state gate refuses as it collects.
-          @Override
-          public boolean untouchable(TargetView victim) {
-            return world.entityOf(victim.getEntity()).passedByAreaCollection();
-          }
+    AreaDamage.Outcome outcome =
+        AreaDamage.damage(
+            p.areaOwner(),
+            entities,
+            area,
+            shared,
+            ValidatorQueries.standard1v1(),
+            new AreaDamage.Queries() {
+              // A hidden victim, and one the area's state gate refuses as it collects.
+              @Override
+              public boolean untouchable(TargetView victim) {
+                return world.entityOf(victim.getEntity()).passedByAreaCollection();
+              }
 
-          @Override
-          public DamageResult damage(TargetView victim, int dealt, int id) {
-            // The area hands the damage on without a direction, queued for the damage drain.
-            return world
-                .getHits()
-                .dealProjectileAreaDamage(p, world.entityOf(victim.getEntity()), dealt, id);
-          }
+              @Override
+              public DamageResult damage(TargetView victim, int dealt, int id) {
+                // The area hands the damage on without a direction, queued for the damage drain.
+                return world
+                    .getHits()
+                    .dealProjectileAreaDamage(p, world.entityOf(victim.getEntity()), dealt, id);
+              }
 
-          @Override
-          public boolean push(TargetView victim, int fromX, int fromY, int distance) {
-            // Its victims are pushed away from the impact point, as an area effect's are.
-            return world.pushByArea(world.entityOf(victim.getEntity()), fromX, fromY, distance);
-          }
-        });
+              @Override
+              public boolean push(TargetView victim, int fromX, int fromY, int distance) {
+                // Its victims are pushed away from the impact point, as an area effect's are.
+                return world.pushByArea(world.entityOf(victim.getEntity()), fromX, fromY, distance);
+              }
+            });
+    // Only an impact that got this far dealt its area: the observers hear of it, an empty impact
+    // above returned without a word.
+    world.projectileAreaDamaged(p, area, outcome);
   }
 
   /** The hit on the one target: nothing without damage or a target without hit points. */

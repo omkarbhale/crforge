@@ -1,3 +1,7 @@
+---
+description: 'The Clash Royale game tables crforge''s battle core reads, how they are built on your machine from the game''s own files, and the recorded reference battles it is held to.'
+---
+
 # Game tables and reference battles
 
 The battle core reads the game's own tables, which this repository does not ship: they are built on your machine from the game's files (see [Building the game tables](#building-the-game-tables)). The battle core is held to recorded reference battles kept in the game data repository.
@@ -41,6 +45,7 @@ The `tables` module keeps them, one file per client version: `tables/src/main/re
 | --- | --- |
 | `registrations` | the client's data load in order: each registration's kind, number and the files it loads (one the client makes twice is listed twice) |
 | `asset_database` | the asset database's file in a content set, the config asset the client reads from it after the manifest files, the config's list of data assets, and the asset types of the config and of a listed data asset; absent from a schema whose tables are read from the data files alone |
+| `chaos_manifest` | from client 17.456, which ships its chaos content as data files rather than in the asset database: the path of the manifest listing those files, written as `data_manifest.toml` is. Its files load after the data manifest's, in its order, each as a manifest file is; a file listed again, in either manifest, loads again at that listing. A set without the manifest the schema names is refused, as is an entry of either manifest that is not a table with a string `Path`. Absent before 17.456 |
 | `type_tokens` | the table each `[TOKEN.Name]` section type goes to |
 | `ext_link` | when an EXT row is linked to its base: `at creation`, or `deferred` (on a later section that makes or extends the base, else after the last file) |
 | `classes` | every class of the client's data: its parent, whether its tables pick the class by `ClassType`, the `ClassType` that selects it, its tables, and the fields that name a row of another class |
@@ -83,7 +88,7 @@ The decoder is held to the game data repository: for each data version it knows,
 
 The same repository holds recorded reference battles under `references/<version>/`:
 
-- `battles/`: one folder per battle (`scenario.json`, `reference.json` and the observation trace, zstd-compressed `observations.jsonl.zst`). `trace_sha256` names the uncompressed trace. The coverage sets store the trace as its delta lines instead ([Delta traces](../conformance/README.md#delta-traces)).
+- `battles/`: one folder per battle (`scenario.json`, `reference.json` and the observation trace, zstd-compressed `observations.jsonl.zst`). `trace_sha256` names the uncompressed trace. The coverage sets store the trace as its delta lines instead ([Delta traces](https://github.com/voonhous/crforge/blob/main/conformance/README.md#delta-traces)).
 - `corpora/*.json`: listing the cases.
 
 `./gradlew :conformance:referenceTest -Pcrforge.references=<data checkout>/references/<version>` runs every case in one JVM, in parallel, through the same code path as the `conformance` command line run. It compares each trace with its reference observation by observation, and holds each case's outcome to `conformance/reference-expectations/<version>.json`. The outcome is one of:

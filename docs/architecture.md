@@ -1,3 +1,7 @@
+---
+description: 'The modules and packages of crforge, a deterministic Clash Royale battle simulator in Java, its 50 ms battle step, and the reference of its debug visualizer and replay viewer.'
+---
+
 # crforge -- Architecture Overview
 
 crforge is a deterministic Clash Royale battle simulator. Its engine, the battle core (`org.crforge.core.battle`), plays a battle in steps of 50 ms of game time, 20 steps a second, on the game's own tables of one data version, and the `conformance` module holds it tick by tick to battles recorded in the game. The same inputs on the same tables give the same battle, step for step.
@@ -15,11 +19,12 @@ This page is the index of the docs, the module and package layout, and the debug
 | [Battle Core Assumptions](battle-core-assumptions.md) | The supplied answers the battle core carries, so they are not mistaken for settled behaviour |
 | [Troop Pathfinding](pathfinding.md) | The movement, targeting and state rules the battle core runs: the routing grid, cell costs, the route search, endpoints and lanes, assumptions and what is still unvalidated |
 | [Game Tables and Reference Battles](game-tables.md) | The game tables the battle core reads, how they are named, the recorded reference battles and the records built from the rows |
-| [Conformance](../conformance/README.md) | How a reference battle is checked, the four outcomes and the expectations file, the coverage score and what it costs, moving to a new data version |
+| [Conformance](https://github.com/voonhous/crforge/blob/main/conformance/README.md) | How a reference battle is checked, the four outcomes and the expectations file, the coverage score and what it costs, moving to a new data version |
 | [Compatibility](compatibility.md) | The client the simulator follows, the client versions that share its battle rules, and the data it runs |
 | [Game Versions](game-versions.md) | Which data versions each game client version has run |
 | [Performance](performance.md) | The headless tick benchmark (`:conformance:tickBenchmark`, JMH), what it measures, how to profile and the current baseline |
 | [Performance History](performance-history.md) | The earlier benchmark baselines and each round of optimisations, with their numbers and profiles |
+| [Fork Performance](performance/fork.md) | What a fork of a battle costs (`:env:envBenchmark`, `ForkBenchmark`), what it copies, and each round of work on it |
 | [The Environment](environment.md) | The reinforcement learning environment on the battle core: the observation schema, the action space and mask, the faults, the vector environment and its benchmark, and the Python package on it |
 | [Debug Visualizer](#debug-visualizer) | Below: the debug screen, the game tables it opens, its controls, the replay viewer and the overlays |
 
@@ -31,9 +36,9 @@ This page is the index of the docs, the module and package layout, and the debug
 
 `conformance` and `env` depend on `core` only. `desktop` depends on `core` and on `env`, whose environment builds a model opponent's observation and takes its actions as in training, and on ONNX Runtime, which runs the model (see [Playing against a model](#playing-against-a-model)), and on `presentation-api`, what a plugin that draws a battle is given (see [Presentation plugins](#presentation-plugins)). Nothing depends on `desktop` or `conformance`. `tables` and `presentation-api` depend on nothing in the project. The game tables and the reference battles are not in this repository. The build makes the tables on your machine from the game's files (`crforge.assetSource`), and the reference battles live in the game data repository, at the commit `crforge-data.lock` names, one folder per data version (see [Game Tables and Reference Battles](game-tables.md)).
 
-`python/` and `examples/` are not Gradle modules: `python/` is the crforge-env package, which runs the env module's jars in the JVM ([README](../python/README.md)), and `examples/` holds a replay the replay viewer opens ([README](../examples/README.md)).
+`python/` and `examples/` are not Gradle modules: `python/` is the crforge-env package, which runs the env module's jars in the JVM ([README](https://github.com/voonhous/crforge/blob/main/python/README.md)), and `examples/` holds a few battles of the lock's data version with the game's own trace of each, which the replay viewer opens and the battle core can be held to ([README](https://github.com/voonhous/crforge/blob/main/examples/README.md)).
 
-How `conformance` checks a reference battle is drawn in [How a case is checked](../conformance/README.md#how-a-case-is-checked).
+How `conformance` checks a reference battle is drawn in [How a case is checked](https://github.com/voonhous/crforge/blob/main/conformance/README.md#how-a-case-is-checked).
 
 ### Core Package Layout
 
@@ -129,10 +134,10 @@ The tables opened are `<tables root>/<data version>`. The versions built beside 
 At startup the launcher prints the tables folder, the data version, the content sha and the versions built:
 
 ```
-game tables: /home/me/.crforge/tables/16.635.3
-data version: 16.635.3
-content sha: dae6c6cc7e9126338da0c606e47e48a9ef80462c
-data versions: 16.402.18, 16.402.19, 16.402.21, 16.402.22, 16.635.3 (V switches)
+game tables: /home/me/.crforge/tables/16.635.8
+data version: 16.635.8
+content sha: 062a11e0500c03cc041f123413b1ef1846b539a4
+data versions: 16.402.18, 16.402.19, 16.402.21, 16.402.22, 16.635.3, 16.635.8 (V switches)
 ```
 
 It stops:
@@ -300,7 +305,7 @@ The viewer picks the tables from the block, on `--replay` and on a dropped file:
 - When no version built has that sha, the replay is not played on other data: it is refused, the first reason saying that no version has the sha, and the mapping's reason naming the client version, data version and sha it was recorded on.
 - A replay without a block is read on the version on screen, as before, and its data version is marked **assumed**, not named by the replay, in the startup print and the data details.
 
-The command type numbers and replay fields (`CommandTypes`, `ReplayFormat`) are still keyed by the data version, although they are the client's: each client's numbers and fields are listed for every data version of its range (`GameVersions.CLIENT_16_402_17_DATA`, `GameVersions.CLIENT_16_635_1_DATA`), and a replay of any other data version has every command refused.
+The command type numbers and replay fields (`CommandTypes`, `ReplayFormat`) are still keyed by the data version, although they are the client's: each client's numbers and fields are listed for every data version of its range (`GameVersions.CLIENT_16_402_17_DATA`, `GameVersions.CLIENT_16_635_13_DATA`), and a replay of any other data version has every command refused.
 
 #### The replay mapping
 
@@ -312,9 +317,9 @@ The command type numbers are the tables' data version's (`org.crforge.core.battl
 |---|---|---|
 | 14.593.1 | 124 | 178 |
 | 16.402.18 | 153 | 189 |
-| 16.635.3 | 153 | 189 |
+| 16.635.8 | 153 | 189 |
 
-The numbers are the client's: 16.402.18's hold for every data version of client 16.402.17, and 16.635.3's for every data version of client 16.635.1, which builds a play for 153 and an ability command for 189 as 16.402.17 does. In both, 124 and 178 are refused. A version whose command types are not established has every command refused rather than read by another version's numbers.
+The numbers are the client's: 16.402.18's hold for every data version of client 16.402.17, and clients 16.635.1 and 16.635.13 build a play for 153 and an ability command for 189 as 16.402.17 does, 16.635.3's numbers, which hold for every data version of client 16.635.13. In both, 124 and 178 are refused. A version whose command types are not established has every command refused rather than read by another version's numbers.
 
 The fields a version's replays write beyond 14.593.1's are the version's too (`org.crforge.core.battle.replay.ReplayFormat`). 16.402.18's replays:
 
@@ -322,10 +327,10 @@ The fields a version's replays write beyond 14.593.1's are the version's too (`o
 - pin the request lists (`srq`, `srs`) and three header switches (`cardlvlmin`, `rrb`, `seb`)
 - carry the players' profiles, the cards' cosmetics (`pr`, `sc`, `hsc` and the item's cosmetic bits), the tower card's count and flags, the deck header and the replay's events (`evt`, types 1, 3 and 5) with no battle input
 
-Client 16.635.1's replays (data 16.635.3) write 16.402.18's fields and one more: each player data entry lists the evolutions excluded from the battle (`hbd[i].es`), each by its data id. Client 16.635.1 builds a play of a card whose evolved row is listed for its side unevolved, and the battle core builds a play's item without the list. So the list is read like this:
+Client 16.635.1's replays (data 16.635.3) write 16.402.18's fields and one more: each player data entry lists the evolutions excluded from the battle (`hbd[i].es`), each by its data id. The replays of 16.635.3 list the Giant's and the Mirror's evolved rows, those of 16.635.8 the Mirror's. In a Ladder match client 16.635.1 reads the list in one place only: an evolved Mirror repeats the last card in its evolved form unless that evolved row is listed for the Mirror's side, and then repeats the card itself. A card's own plays, the Mirror's own included, are built evolved as the evolution slot's count gives them whatever the list says. So the list is read like this:
 
-- a replay is refused when a listed row is an evolved row of a card in either side's evolution slot, the only card the battle core may build evolved
-- otherwise the list sets nothing: the client reads it in a draft or pick mode's card deal too, which a Ladder match does not run
+- each side's list is carried into the match (`ScenarioPlan.excludedEvolutions`, `LadderMatch.excludedEvolutions`): an evolved Mirror repeats a card whose evolved row its own side lists as the card itself, at MIRROR_LEVEL_OFFSET, as a Mirror that is not evolved does; the other side's list does not change it. The written replay lists each side's rows after its emotes, and none where a side lists none
+- otherwise the list sets nothing: a card in an evolution slot whose own evolved row is listed is played as any evolution slot card, and the client reads the list in a draft or pick mode's card deal too, which a Ladder match does not run
 - an id of no row the tables hold, or a list that is not one, is refused
 
 Client 16.635.1's replays also hold Ladder battles played under an event (the seasonal trophy road): the header gives game mode type 16, the event's trail and id (`te`) and the event itself (`event`), and each player data entry the player's trail progress (`hbd[i].trl`). With the Ladder row's card level adjustment and a level cap of 0, every rule the game reads the game mode type by gives type 16 what it gives type 1, and the game reads an event only to deal a draft's cards, which a mode whose decks are the players' own (deck selection `Collection`) does not run. So such a battle is read as the Ladder battle:
@@ -346,13 +351,17 @@ A challenge (game mode Challenge_AllCards_EventDeck_NoSet) is read the same way 
 - each deck card stands at its rarity's `TournamentLevelIndex`
 - the card level minimum is pinned to 0
 
+A battle of the game mode Showdown_Friendly, the classic 1v1 battle of an event, is read the same way under its event, with `tps` 0 pinned. Its row differs from the Ladder row in the card level adjustment (`Friendly`) and in presentation and matchmaking columns only; its deck selection is the Ladder row's. A `tps` of 0 is the one value the game tells apart: the players' scores then stay as they are when the battle ends, and no rule of the battle reads a score.
+
 The header switch `seb`, true in a challenge's replays, is carried in client 16.635.1's replays: the game never reads it in a battle. See [the battle core's known assumptions](battle-core-assumptions.md).
 
 A case generated for a data version of client 16.635.1 is read as one of client 16.402.17 is: by 14.593.1's fields, with the version's command types. The fields 16.402.18's replays add change nothing such a case plays: its recorded battles on 16.635.3 play the same with the request lists empty, the switches `cardlvlmin` 0, `rrb` and `seb` false and a king level of 1 for each side added.
 
+Such a case leaves each player's king level out, and the game reads the missing king level as 0: each king stands one step below its rarity's first level, not at level 1. Its hit points and its shots are the first level's all the same, so a king of level 1 only plays differently once its level changes: the Royal Chef's level-up brings a generated case's king to its first level with its hit points unchanged, where it raises a king of level 1 to the second level's hit points.
+
 A replay of a version whose fields are not decided is read by 14.593.1's, so a field only a later version writes is refused.
 
-16.402.18's replays also carry the Path of Legends fields (`rkd`, `hbd[i].sa`, the avatar's `rnk_sc`). A Path of Legends replay (game mode Ranked1v1_NewArena) is played as a Ladder match with its own header values pinned (game mode type 13, level cap 16, trail -1); see [the battle core's known assumptions](battle-core-assumptions.md).
+16.402.18's replays also carry the Path of Legends fields (`rkd`, `hbd[i].sa`, the avatar's `rnk_sc`). A Path of Legends replay (game mode Ranked1v1_NewArena, or Ranked1v1_NewArena2 on the new arena) is played as a Ladder match with its own header values pinned (game mode type 13, level cap 16, trail -1); see [the battle core's known assumptions](battle-core-assumptions.md).
 
 Every version's replays carry the arena (the battle header's and each avatar's `arena`) whatever its value. It names the players' trophy arena, which sets no battle input, so a replay from any trophy arena's TV channel is read; an event battle's arena is a row of the second arena table (`arenas_alt`), read the same way. The map is the location's, which must be the standard one.
 
@@ -370,12 +379,12 @@ At startup the launcher prints:
 - its battle header: the game mode and location, both decks by card name, the end tick, the command count by type
 - either what the mapping read or every reason the replay is refused
 
-For the example replay (`examples/replays/ladder.json`, whose capture block names no capture time) on the tables of 16.635.3:
+For the example replay (`examples/17.456.261206/battles/scripted_ladder/scenario.json`, whose capture block names no capture time) on the tables of 17.456.261206:
 
 ```
-replay: /home/me/crforge/examples/replays/ladder.json
-  recorded on: client 16.635.1, data version 16.635.3 (content sha dae6c6cc7e9126338da0c606e47e48a9ef80462c)
-  data version: 16.635.3 (content sha dae6c6cc7e9126338da0c606e47e48a9ef80462c), named by the replay
+replay: /home/me/crforge/examples/17.456.261206/battles/scripted_ladder/scenario.json
+  recorded on: client 17.456.261206, data version 17.456.261206 (content sha dacb419a3fe62e06421eb1b1c7567778d7f0e85c)
+  data version: 17.456.261206 (content sha dacb419a3fe62e06421eb1b1c7567778d7f0e85c), named by the replay
   game mode: Ladder, location FirstMatch
   side 0 deck (red, top): LavaHound, MegaMinion, SkeletonArmy, Lightning, Minions, Tombstone, Arrows, Miner
   side 1 deck (blue, bottom): MegaKnight, ElectroGiant, Assassin, SkeletonWarriors, Tombstone, DarkWitch, SkeletonArmy, RamRider
@@ -518,5 +527,5 @@ Workspace buttons and keyboard bindings dispatch `WorkspaceAction` commands to t
 
 ## Known Gaps
 
-- **One mode.** The battle core plays a Ladder 1v1 match on the standard arena (`LadderMatch`, the one `BattleMode`); a Path of Legends replay (Ranked1v1_NewArena), a Ladder battle under an event and a challenge (Challenge_AllCards_EventDeck_NoSet, under its event) are played as one, each header pinned to the values its replays write. 2v2, the other game modes and event maps are not modelled.
+- **One mode.** The battle core plays a Ladder 1v1 match on the standard arena (`LadderMatch`, the one `BattleMode`); a Path of Legends replay (Ranked1v1_NewArena or Ranked1v1_NewArena2), a Ladder battle under an event, a challenge (Challenge_AllCards_EventDeck_NoSet, under its event) and a classic 1v1 battle of an event (Showdown_Friendly, under its event) are played as one, each header pinned to the values its replays write. 2v2, the other game modes and event maps are not modelled.
 - **What is not modelled yet is refused, never guessed.** A row, column, action class or replay field the battle core does not model refuses the battle, with the reason. What is covered and what is still partial are listed in [The Battle Core](battle-core.md), and the assumptions carried in [Battle Core Assumptions](battle-core-assumptions.md); `./gradlew :core:fidelityReport` reports each class's fidelity status and note.

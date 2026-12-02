@@ -90,7 +90,7 @@ The tables are the ones the build makes from the asset source (the Gradle proper
 
 The reference battles are chosen cases, each held to its expected outcome. Coverage asks a wider question: of the game's real battles of a data version, how many does the battle core reproduce?
 
-A coverage set is a large sample of them, tens of thousands of battles of one data version (43,807 for 16.635.3), each with the game's own trace, every kind of battle the battle core plays (Ladder, Path of Legends and challenges) in the one set, in the layout of a references folder (a corpus listing under `corpora/` and its `battles/`). The sets are not in this repository or the game data repository. They live in the coverage dataset, and `coverage.lock` pins its revision and lists the data versions that have a set.
+A coverage set is a large sample of them, tens of thousands of battles of one data version (43,807 for 16.635.3, 20,763 for 16.635.8, 19,505 for 17.456.261206), each with the game's own trace, every kind of battle the battle core plays (Ladder, Path of Legends and challenges) in the one set, in the layout of a references folder (a corpus listing under `corpora/` and its `battles/`). The sets are not in this repository or the game data repository. They live in the coverage dataset, and `coverage.lock` pins its revision and lists the data versions that have a set.
 
 `CoverageScore` runs every battle of a set as `ReferenceSuite` runs a case and writes only totals, never a battle:
 
@@ -237,6 +237,6 @@ crforge works on one data version at a time, the lock's `version`, and tests eve
 
 3. Run `updateReferenceExpectations` to write `reference-expectations/<new version>.json` and review it with the change. The older versions of the same client range stay in `compatible` with their files. When a required client update starts a new range, the old range's versions leave `compatible` and their files are removed.
 
-4. Run `./gradlew :desktop:exampleReplay` to write the example replay ([examples](../examples/README.md)) on the new version's tables, and commit it with the change: `ExampleReplayTest` fails while the shipped file is not the one the script plays on the lock's version.
+4. Move the example battles ([examples](../examples/README.md)) to the new version: run `./gradlew :desktop:exampleReplay` to write the scripted battle into `examples/<new version>/` on the new version's tables, carry the other battles' scenarios over, put the game's traces of all of them on the new version beside them, and remove the old version's folder, all in the same change. `ExampleReplayTest` fails while the scripted battle there is not the one the script plays on the lock's version.
 
 See [Game tables and reference battles](../docs/game-tables.md) for the folder layout and the settings.

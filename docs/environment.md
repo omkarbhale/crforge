@@ -1,3 +1,7 @@
+---
+description: 'crforge''s Clash Royale reinforcement learning environment: the observation schema, the action space and mask, faults, the vector environment and its benchmark, and the Python package with Gymnasium and PettingZoo wrappers.'
+---
+
 # The Environment
 
 The reinforcement learning environment on the battle core: a vector of Ladder battles stepped in the JVM behind flat buffers, which a Python trainer reads as arrays of the same memory. The `env` module is the Java side; the `crforge-env` package under `python/` is the Python side ([Python](#python)).
@@ -17,11 +21,14 @@ The battle core holds no code of the environment. The environment reads the obse
 ```
 env/                     org.crforge.env
   Schema                 the flat layout: header, entity rows, mask, action codec, seat frames, codes, state names, scales (version 4)
+  Fields                 the field registry: every exported field's name, place, shape, tag (public, seat, hidden), units and frame, and the static facts per vocabulary row (version 1.1)
+  FieldExport            writes a Ladder environment's block of the field export beside its observations
   Vocabulary             every card, character, building, projectile and area effect row named by number, and the buffs in a list of their own
   SeatView               what a seat's player sees of the field's characters and towers, and their health bars: the one place that rule lives
   BuffSlots              which of an entity's buffs its row's three slots list, in which order
   ElixirCount            one side's elixir as the other side's player counts it from what it sees
   EnvConfig              decision interval, card and tower level, tick limit, fault bundle folder, mask rule
+  SideSetup              one side's tower troop and the levels of its king, princess towers and deck cards, given at reset
   BattleEnv              one battle between two seats, writing into its share of the vector's buffers
   BufferedEnv            what every environment shares: the buffer views, the scratch arrays, the end by a fault
   LadderEnv              the environment on the battle core: plays, the mask, the observation, the result
@@ -38,10 +45,13 @@ python/                  crforge_env (the crforge-env package)
   ClashParallelEnv       one battle, both seats as the agents of a parallel multi-agent environment
   ClashGymEnv            one seat of a battle as a single-agent environment, the other seat a given policy
   Schema                 the layout, read from the vector's metadata at start
+  fields                 the field registry (Registry) and its read-only views of the exported block
+  adapters               the adapter base (Adapter), provenance and require_fair; v4 (V4Adapter), the v4 observation rebuilt from the fields
   ScriptedBot            a scripted opponent of a few readable rules on what its player sees
   evaluate               a policy against an opponent over many episodes, as wins, losses and draws
   label_replays          replays labelled for behavioural training, as numpy arrays per replay
   bench                  the Python-side benchmark (crforge-env-bench)
+  examples/ppo.py        a minimal PPO trainer on the vector, in one file (an example, not part of the package)
 ```
 
 ## A decision
@@ -52,10 +62,10 @@ One step of the vector is one decision in every battle:
 2. Each environment gives its two actions, one seat after the other. Commands given on the same tick run in the order they were given, so the side given first alternates: side 0 on even decisions (counted from 0 in the episode), side 1 on odd ones. `I_FIRST_SIDE` says which.
 3. Each action is given by its kind:
    - A wait does nothing.
-   - A play of an action the seat's mask left open is given with `PlayerCommands.playCard(side, slot, level, x, y, name)` at the tile's centre, at `EnvConfig.level`. The player's screen runs the placement search at the giving and the command carries the tile it finds, so a drop anywhere is moved to a legal tile rather than refused. The command is stamped with the tick counter and runs `PLAY_DELAY_TICKS` (20) ticks later against the battle as it stands then.
+   - A play of an action the seat's mask left open is given with `PlayerCommands.playCard(side, slot, level, x, y, name)` at the tile's centre, at the card's level: its side's `SideSetup` level, else `EnvConfig.level`. The player's screen runs the placement search at the giving and the command carries the tile it finds, so a drop anywhere is moved to a legal tile rather than refused. The command is stamped with the tick counter and runs `PLAY_DELAY_TICKS` (20) ticks later against the battle as it stands then.
    - An action the mask closed, out of range, or refused at its giving is taken as a wait and counted as illegal (`I_ILLEGAL_0`, `I_ILLEGAL_1`, the seat's `illegal`), with its refusal code in the seat's `last_refusal`.
-   - An ability action the mask left open is given with `PlayerCommands.useAbility(side, unit, name)`, naming the unit the champion slot's button names by the name the battle gave it (below): the unit of the play the slot follows, or a champion the play did not make itself, which the command names by its game object id. It is stamped and runs 20 ticks later the same way.
-   - A giving the battle core refuses as not modelled (an `UnsupportedOperationException` from `playCard` or `useAbility`) is refused the same way, with the code `NOT_MODELLED` and counted in `I_NOT_MODELLED`. It is not a fault.
+   - An ability action the mask left open is given with `PlayerCommands.useAbility(side, objectId, name)`, naming the champion slot's unit (below) by its game object id, as the game's own ability command names its unit. It is stamped and runs 20 ticks later the same way.
+   - A giving the battle core refuses as not modelled (an `UnsupportedOperationException` from `playCard` or `useAbility`) is refused the same way, with the code `NOT_MODELLED` and counted in `I_NOT_MODELLED`. It is not a fault. Among them is a play whose run the core would refuse as not modelled for a reason it already knows at the giving ([Refused as not modelled at the giving](battle-core.md#refused-as-not-modelled-at-the-giving)). Such a play is refused here, and its slot is closed in the mask, rather than ending the episode as a `refusal` fault at its run.
 4. The battle steps `EnvConfig.decisionTicks` times (5 by default, four decisions a second of game time; 1 decides every tick), or fewer when the match ends.
 5. The environment writes both seats' observations and masks, the rewards and the info record. The step returns; everything is in the buffers.
 
@@ -111,7 +121,7 @@ With `EnvConfig.faultBundles` naming a folder (`EnvConfig.DEFAULT.withFaultBundl
 | File | What it holds |
 |---|---|
 | `replay.json` | the episode's battle as a replay of the tables' data version (`org.crforge.core.battle.replay.ScenarioWriter`): the seed, the decks with their levels and slot flags, the towers, each player's data, every command the seats gave with the tick it was given on and the tick it runs on and the item its client built, and a capture block naming the tables' client version, data version and content sha. Its `endTick` is the tick after the faulting step. Each player's avatar names `EnvConfig.arena`. Left out (`replay` null, `replay_refusal` the reason) when the battle cannot be written, for one when no battle was built or no arena is named |
-| `fault.json` | `kind`, `signature`, `exception`, `message`, `stack` (the full stack trace), `data_version`, `content_sha`, `schema_version`, `config` (decision ticks, levels, tick limit), `env_index`, `seed` (the episode's battle seed), `decks`, `slots` (each deck's slot flags), `tick`, `episode_step`, `actions` (both seats' actions of every decision of the episode, the faulting one last), `commands` (every command given to the battle, plays and ability commands: name, kind, side, card, level, given and run tick, point, option, and an ability command's unit and object id), `replay` |
+| `fault.json` | `kind`, `signature`, `exception`, `message`, `stack` (the full stack trace), `data_version`, `content_sha`, `schema_version`, `config` (decision ticks, levels, tick limit), `env_index`, `seed` (the episode's battle seed), `decks`, `slots` (each deck's slot flags), `setups` (each side's setup as the reset gave it: `towers`, `king_level`, `tower_level`, `card_levels`; null for a side given none), `tick`, `episode_step`, `actions` (both seats' actions of every decision of the episode, the faulting one last), `commands` (every command given to the battle, plays and ability commands: name, kind, side, card, level, given and run tick, point, option, and an ability command's unit and object id), `replay` |
 
 Read back and stepped, the replay meets the same fault at the same tick, with the same message and signature. `ReplayScenario` translates it and `ReplayBattle.build` builds its battle, which a step past the fault's tick refuses as the episode did (`FaultBundleTest`).
 
@@ -171,7 +181,7 @@ The header tables below give, per field (a field of several values is named once
 | `enemy_elixir` (changed) | the enemy's elixir as the seat's player counts it, in ten-thousandths (the rule below); never the enemy's own count |
 | enemy play rows 8 x (`enemy_play_card`, `enemy_play_cast`, `enemy_play_form`, `enemy_play_ticks`, `enemy_play_x`, `enemy_play_y`, `enemy_play_kind`, `enemy_play_flags`, `enemy_play_point_ticks`) (changed, three fields new) | the enemy's last 8 plays placed, newest first, each entering on its run tick as the screen shows it then (the rule below): the vocabulary id of the deck card played, the vocabulary id of the row it was cast as (its evolved or hero row, a variant card's option, the card a Mirror repeated; the card itself otherwise) and its form (0 plain, 1 evolved, 2 hero; 0 for a Mirror or a variant card), all three -1 until the screen shows the card; the ticks since it ran (1 at the earliest, never 0, see below); the point the screen shows it at in the seat's frame, -1, -1 until it shows one; its kind (1 `troop`, 2 `area`, 3 `launched`, 4 `thrown`, 5 `tunnel`; the metadata's `play_kind_names`); its flags (bit 0 `card_shown`, 1 `point_shown`, 2 `mirror`, 3 `evolution_diamond`; `play_flag_names`); and the ticks since its point was shown, -1 before. Unused rows are -1, -1 and zeros (kind 0). With all 8 cards seen, the order of these plays tells a player the enemy's hand: a card played k-th is back in the hand at the enemy's play k + 4 |
 | `queue` x4 | the seat's own queue behind the hand, the cards in the order they come back, by vocabulary id (the first is `next_card`), -1 beyond |
-| `deck_level` x8 | the level, counted from 1, each of the seat's deck cards is played at: `EnvConfig.level` (11 by default) in self-play, the replay's levels in a labelled replay |
+| `deck_level` x8 | the level, counted from 1, each of the seat's deck cards is played at: its side's `SideSetup` level, else `EnvConfig.level` (11 by default), in self-play; the replay's levels in a labelled replay |
 | `enemy_seen_evolution` x8, `enemy_seen_evolution_need` x8 (new) | the enemy's evolution progress as the seat's player counts it, by the place of the card in `enemy_seen`: for a card the screen marked as the enemy's evolution card (a play of it showed the evolution cycle diamond, or it was played evolved), the plays that showed the diamond since its last evolved play, held to the need, and the need, its evolved row's cycle cost as the tables list it (`DarkElixirCost`); -1 and 0 for a card not marked. Counted from the diamonds alone (below), never read from the enemy's own count |
 
 The remaining 8 header integers are reserved and zero.
@@ -276,6 +286,7 @@ Which characters and towers a seat sees, and what of them, is one rule, in one p
   Its row is at its current position, with its move, its state and the flags `alive`, `hidden` and `underground`, and nothing else: its `row`, `max_hp` and `level` are -1, its `hp` and `shield` -1, no target, timers or buffs. Nothing is drawn where it will come up, so no field shows that point before it does.
 
   The two tunnelling cards' trails are different effects, but whether a player tells them apart by eye is not settled. So the trail names no row until the unit comes up (`SeatView.TRAIL_NAMES_CARD`, false, the one switch for both the row and the play's card). The trail's speed differs between the two cards and shows in `dx`, `dy`, as it does on the screen.
+
 - **Health bars.** An enemy character's `hp` and `shield` are shown only while the screen draws its health bar, by the table below. Elsewhere they are -1 (`Schema.UNKNOWN`), and never while the unit is underground or waiting its turn to deploy. Its `level` is always shown (but on a trail): the level badge is on the screen whether or not the hit points are.
 
   The table gives, per kind of row, when the player sees the enemy unit's hit points and shield.
@@ -284,7 +295,7 @@ Which characters and towers a seat sees, and what of them, is one rule, in one p
   |---|---|
   | A character or building row that does not set `HideHealthbar` (it names a health bar row, or none and is given a default one by its hit points) | always: every health bar row such a row reaches shows on the enemy's screen always; an unhurt unit's hit points are its `max_hp` |
   | A row that sets `HideHealthbar` and whose starting client actions name a health bar (`Healthbar_Medium` and the like: most champion, hero and evolution rows, the Dark Prince, the Guards, the Archer Queen) | from the unit's first damage on, and for its life, healed back to full or not. Damage is its hit points off their maximum, or its shield changing while the row has a shield (a hit, a lost shield and a shield that grows all count). Hidden while the unit runs an action that sets `HideHealthbarWhileRolling` (the Barb Log hero's roll) |
-  | A row that sets `HideHealthbar` and whose starting client actions name no health bar (dummies, ghosts and helper objects: 7 character rows in 16.402.18, 16.402.19, 16.402.21, 16.402.22 and 16.635.3) | never |
+  | A row that sets `HideHealthbar` and whose starting client actions name no health bar (dummies, ghosts and helper objects: 7 character rows in 16.402.18, 16.402.19, 16.402.21, 16.402.22, 16.635.3 and 16.635.8) | never |
 
   A player sees an enemy Dark Prince, Guards or Archer Queen without a bar until it is first damaged, and with one from then on, also once healed back to full. The damage is watched at every tick, not only at decisions, so a unit hurt and healed between two decisions shows its bar too.
 
@@ -326,7 +337,8 @@ Tests hold the rule (`LadderEnvTest`, `SeatObservationTest`, `HealthBarTest`):
   - a Dark Prince whose shield grows shows its bar;
   - on tables altered by hand, a Knight row that sets `HideHealthbar` and builds no bar never shows its hit points, and one naming no health bar row shows them unhurt.
 
-  The roll's rule is held by no test yet: the ability action and the player's commands reach the Barb Log hero, which its barrel lets out rather than its play, but no test of the bar rolls it.
+  The roll's rule is held by no test yet. The ability action reaches a Barb Log hero, which its barrel leaves rather than its play, by its game object id (see the mask), but no test rolls it in a seat's view.
+
 - An evolution slot's Knight played in base form shows the diamond and is counted from it to the evolved play, equal to the king's count. A battle where the Knight is in no slot is seen byte for byte alike but for the diamond and the count.
 
 A random battle checks every row against the core (the health bar rule from the tables, the buff slots' order, a trail's fields, a hidden aim). Another holds the ids: the ids a seat is first shown at a decision follow on from those before with no gap, also when the battle made an enemy unit the seat was not shown between two it was. An id names one entity for the episode, a target names its row, and the two seats number apart.
@@ -354,9 +366,9 @@ What a trainer would misread without a note:
 - The wait is always open.
 - Before the match's start cooldown (`LadderMatch.getStartCooldownTicks()`, from the game mode's row) nothing else is.
 - After it, a hand slot is open when the client's try of its card passes (`PlayerCommands.tryCard(side, slot, level)`: the match's gates, the elixir less the promised costs, no play of the card waiting, and a Mirror with a card to repeat). Then the tiles of its 576 its card lands on without being moved are open (the mask rule, below). A try the core refuses as not modelled closes the slot.
-- A champion slot's ability action is open when the client's try of an ability command naming the slot's unit passes (`PlayerCommands.tryAbility(side, unit)`: the same gates `useAbility` applies, in order, with the elixir less the promised costs, and nothing given).
+- A champion slot's ability action is open when the client's try of an ability command naming the slot's unit passes (`PlayerCommands.tryAbility(side, objectId)`: the same gates `useAbility` applies, in order, with the elixir less the promised costs, and nothing given).
 
-  The unit is the one of the play the slot follows (its deploy count) whose row names the champion's ability, not a clone, by the name `Standard1v1Battle` gave it. A champion the play did not make itself (the Barb Log hero, which its barrel lets out) is the first live character the slot follows, as the battle's ability command finds a copy. A slot that follows no play, or none of whose champions stands yet, keeps its action closed. The match does not gate an ability command on its start cooldown; no champion stands before it anyway.
+  The unit is the one of the play the slot follows (its deploy count) whose row names the champion's ability, not a clone (`PlayerCommands.championUnit`). A champion an action spawned is listed by no play: the Goblins hero's banner, which the last goblin's fall plants, and the Barbarian Barrel hero's barbarian, which the roll's end leaves. For its slot the unit is the live character the slot follows, the one the run's gates accept. Both are named by their game object id, as the game's command names every unit. A slot whose unit is not standing keeps its action closed: the hero Goblins' slot while its goblins live, before the banner stands. The match does not gate an ability command on its start cooldown; no champion stands before it anyway.
 
 **The mask rule.** Which tiles of an open slot are open is the mask rule, versioned apart from the schema (`Schema.MASK_LANDING_TILES` 2, the default, and `Schema.MASK_ALL_TILES` 1; `EnvConfig.maskVersion`):
 
@@ -369,6 +381,7 @@ What a trainer would misread without a note:
   - a building of an even footprint lands on the tile's corner of the lowest coordinates, one tile for each corner it may take.
 
   `PlayerCommands.searchCards` names the card the search is handed (an evolved or hero row, a variant's option, the card a Mirror repeats). `PlacementSearch.landingTiles` gives the tiles. The field the mask reads is the one the seat sees: every building of both sides, a hidden Tesla lowered included (no building waits its turn to deploy), so it is the whole field's buildings and towers. The tiles are kept per seat and card until the buildings and towers the seat sees change.
+
 - Rule 1, every tile: every tile of an open slot is open, as a drop anywhere is moved to the tile the placement search finds. It is the rule before rule 2, kept for models trained under it.
 
 The mask rule is not part of the observation, and both rules use the same 2307 actions, so a change of rule leaves the schema's version where it is. The metadata exports it as its own `mask_version`, outside `schema` and `config`, and a model trained under one rule loads and plays under the other.
@@ -442,6 +455,7 @@ The buffs an entity row names are numbered in a list of their own, `buff_names`:
 An id is stable within a data version only: a row another version adds moves every later id. So `VectorEnv.metadataJson()` (or `writeMetadata(path)`) is to be kept with every run and checkpoint. It holds:
 
 - the schema's version, sizes, field names, flag, refusal, fault and state names (`state_names`);
+- the field registry (`fields`, `org.crforge.env.Fields`), versioned apart from the schema: its `version` (major.minor), the block's size `ints`, the entity table's `entity_capacity`, `enums`, the static facts per vocabulary row (`rows`, [The row facts](#the-row-facts)) and every field's `name`, `offset`, `shape`, `tag`, `units`, `frame`, `alias_of` and `v4`, as [The field registry and adapters](#the-field-registry-and-adapters) gives them. It is published whether the vector exports its fields or not; its committed snapshot is `python/tests/data/fields_v1.json`, so any change of it shows in review, and `python/tests/data/fields_v1_0.json` keeps version 1.0's, which every 1.x registry holds unchanged;
 - the scales (`scales`);
 - the configuration;
 - the vocabulary keyed by name (`names`, the name of each id) with the tables' `data_version`, `content_sha` and a `hash` of the list;
@@ -472,6 +486,7 @@ try (VectorEnv env = VectorEnv.ladder(tables, EnvConfig.DEFAULT, 256, 8)) {
   env.writeMetadata(Path.of("run/metadata.json"));
   env.reset(seeds, deck0, deck1);           // one seed per battle; decks by card row name
   // or env.reset(seeds, deck0, deck1, slots0, slots1) with each deck's slot flags
+  // or env.reset(seeds, deck0, deck1, slots0, slots1, setups0, setups1) with each side's SideSetup
   IntBuffer actions = env.actions().asIntBuffer();
   while (training) {
     // read env.observations() and env.masks(), write each seat's action
@@ -491,13 +506,41 @@ The buffers are direct `ByteBuffer`s in the machine's byte order, laid out envir
 | `rewards()` | `count x 2` | float32 |
 | `dones()` | `count` | bytes |
 | `infos()` | `count x 12` | int32 |
+| `fields()` | `count x Fields.INTS` | int32, a Ladder vector made with `VectorEnv.ladder(..., true)` only; null otherwise |
 
 They are made once and valid for the vector's life, so a Python bridge maps them once and moves no bytes in a step.
 
 - `reset(seeds, String[] deck0, String[] deck1)` gives each battle its own decks (eight names each, battle after battle).
 - `reset(seeds, deck0, deck1, int[] slots0, int[] slots1)` adds each deck's slot flags (eight a deck, battle after battle, `Schema.SLOT_EVOLUTION` 1 and `Schema.SLOT_HERO` 2; null for none, every card played plain, as the resets without them do). The shape is checked before any battle is touched, and a card the battle core does not take in a slot ends that battle's episode as a refusal fault as its match starts.
-- `resetEnv(i, seed)` resets one battle on its decks and slot flags.
+- `reset(seeds, deck0, deck1, slots0, slots1, SideSetup[] setups0, SideSetup[] setups1)` adds each side's setup, one per battle (an entry null, or the array null, for none). See [Side setups](#side-setups).
+- `resetEnv(i, seed)` resets one battle on its decks, slot flags and setups. An autoreset episode keeps them too.
+- `startFromReplay(i, replay, tick)` and `startFromReplays(indices, replays, ticks)` start battles mid-match on replays' battles. See [Starting mid-match](#starting-mid-match).
 - `setAutoreset(false)` leaves finished battles for the caller.
+- `VectorEnv.ladder(tables, config, count, threads, true)` makes the vector export its fields too: see [The field registry and adapters](#the-field-registry-and-adapters).
+
+### Side setups
+
+A player brings more to a Ladder battle than a deck: a tower troop and an account whose cards and towers stand at their own levels. A `SideSetup` gives one side's:
+
+| Field | What it is | Checked against |
+|---|---|---|
+| `towers` | the tower selection, a row name of the `support_cards` table: `King_PrincessTowers`, `King_CannonTowers` (the Cannoneer), `King_KnifeTowers` (the Dagger Duchess) or `King_ChefTowers` (the Royal Chef). Its `SpawnGroup` places the side's towers | the selections the battle core builds (`ReplayScenario.BUILT_TOWER_SELECTIONS`), and the tables must hold it |
+| `kingLevel` | the king tower's level | a `SummonerLevel` of the `exp_levels` table |
+| `towerLevel` | the level of the two princess slots' towers, counted from 1 across all rarities | the levels of the selection's rarity in `support_rarities`: its `RelativeLevel` plus 1 to its `LevelCount` plus its `RelativeLevel` |
+| `cardLevels` | the level of each deck card by deck index, eight, counted from 1 across all rarities | each within the levels of its card's rarity in `rarities`, the same way |
+
+Every setup is checked before any battle is touched: a bad one refuses the whole call and changes nothing, naming the battle, the side and what is wrong. A side given no setup plays `SideSetup.standard(config)`: the princess towers, the king and princess towers at `EnvConfig.towerLevel` and every card at `EnvConfig.level`, as before setups. `EnvConfig.level` and `EnvConfig.towerLevel` are not checked, as before.
+
+The setup reaches every place a level is read: each play is given at its card's level, the mask tries and searches each hand slot's card at it, the header's `deck_level` shows it, and the entity rows show each tower's and unit's level. A fork keeps the setup, and so does a battle played again from its start. A written replay (`replayJson`, a fault bundle's `replay.json`) names each side's tower selection and level, its king level and every deck card's level, played or not, so the replay labeller and the replay viewer read the battle as it was set up.
+
+### Starting mid-match
+
+`startFromReplay(i, replay, tick)` starts battle `i`'s episode on a replay's battle at a decision's tick, and `startFromReplays(indices, replays, ticks)` does several at once on the vector's threads. Every start is a state the game reached: there is no way to set a battle's tick, towers' hit points, elixir or hand directly, as a state set that way may be one no battle reaches.
+
+- **How it gets there.** The battle is built from the replay's setup (its seed, towers, decks with their levels and slot flags, players' data) and driven to the tick as the replay labeller drives it: each of the replay's commands is given on its own given tick through the player's commands, and each tick's items are checked against the replay's. So each seat's view at the tick (its entity ids, the enemy cards and elixir it has seen, its plays waiting) is the one a seat that had played those commands holds: the labeller's row at that tick.
+- **What is in flight.** A command given before the tick that runs after it still runs, as in the replay. No command given on the tick or after it is given: from the tick on, the episode is the seats', stepped as any.
+- **Refused, changing nothing:** a tick that is not a multiple of `EnvConfig.decisionTicks`, a tick at or after the replay's end or after its match is over, an unreadable replay, a replay or a command before the tick the battle core does not model, and a command the labeller queued as the replay states it (its client's try refused it, or its point would move) that still waits at the tick, as its seat's promised elixir and pending marks would leave it out. Each start is driven apart from the vector, and the vector is changed only when all succeed.
+- **After it.** The environment keeps the replay's decks, slot flags and setups (its tower troops and levels as `SideSetup`s), so an autoreset or `resetEnv` plays the same match-up from tick 0 with a new seed. A started episode forks as any (`fork`, `forkFrom`); one played again from its start (the tests' slow fork) is refused, as for any episode on a replay's setup.
 
 `VectorEnv.ladder(Path, ...)` takes a tables folder directly. The folder is one explicit argument, with no default.
 
@@ -521,7 +564,7 @@ With a seat's fork, `forkFrom` also takes one shuffle seed per target (`fork_fro
 
 To close that leak the caller deals the cards it believes the enemy's deck holds instead (`fork_from(..., unseen_cards=..., unseen_slots=...)`, `LadderEnv.dealUnseenEnemyCards`): one list per target, one card for each of the enemy's deck places the seat has not seen played. crforge holds no deck lists; a caller samples them from its own. `enemy_seen(i, seat)` gives the cards seen and `enemy_unseen_slots(i, seat)` the slot flags (evolution 1, hero 2) of the unseen places, which a player can count. The fork's match then holds the given cards in those places as though its deck had held them from the start (`Standard1v1Battle.replaceUnplayedCards`): the hand and queue keep their places, the shuffle seed deals the cards' order, and the enemy's view and plays show them. Each place keeps its slot flags. With `unseen_slots` (each card's flags) a card goes to a place of its flags, and the flags given must be the places' own; without, the cards are dealt so that each evolution or hero slot holds a card the match's set up lets it hold. A champion or hero card dealt gets the king's champion slot as at the battle's start, which is only done while neither slot has followed a play. Refused, with nothing dealt: a count other than the unseen places', a card not in the tables, given twice or already seen, a card a slot cannot hold, a champion change after a champion was played, and cards without a shuffle seed or for seat -1.
 
-What a copy costs: the tables are walked once per process (about 106,000 objects for 16.402.21) to know what to share; a battle's own state is about a thousand objects and some 20,000 array elements at tick 1,500 of a battle with plays, and a fork of it took about 1 ms on one thread of a four-core cloud machine on 2026-10-18, against 25 to 60 ms to play the same battle again from its start. The 160 ticks a look ahead then plays cost a few milliseconds more. `DeepCopy` reads and writes fields through `sun.misc.Unsafe`, whose memory access methods are deprecated for removal from JDK 23 (the build is on JDK 21): a later JDK would need the reflective accessors or `VarHandle`s instead, several times slower as measured here with the reflective ones.
+What a copy costs: the tables are walked once per process (about 106,000 objects for 16.402.21) to know what to share; a battle's own state is a few thousand objects and some 36,000 array elements at tick 1,500 of a battle with plays, and a fork of it takes about 0.16 ms on one thread of an Apple M4 Pro (2026-11-12; it took about 1 ms on a four-core cloud machine on 2026-10-18), against 25 to 60 ms to play the same battle again from its start. A record, a capturing lambda or an immutable collection that holds nothing a battle changes (a unit's records of its rows' values, mostly) is kept, not copied, and the episode remembers which ones were so found (`DeepCopy.Memo`), so a later fork does not read them again. The benchmark, what a fork copies and each round of work on its speed are in [Fork performance](performance/fork.md). The 160 ticks a look ahead then plays cost a few milliseconds more. `DeepCopy` reads and writes fields through `sun.misc.Unsafe`, whose memory access methods are deprecated for removal from JDK 23 (the build is on JDK 21): a later JDK would need the reflective accessors or `VarHandle`s instead, several times slower as measured here with the reflective ones.
 
 `DeepCopy` refuses what it cannot copy faithfully, naming the class: a JDK class it has no rule for (`java.util.Random`), a view of another collection (`Collections.unmodifiableList`), and a plain object hashed into a set or map whose class defines its own hash code. A new kind of state in the battle core that a fork refuses shows up as a fault of the look ahead's request, and as a failure of `LookaheadTest`.
 
@@ -560,17 +603,19 @@ Decisions fall every `decisionTicks` ticks from tick 0, as the environment takes
 - **A card play**: the hand slot its card holds in the row's observation, and a tile of the seat's frame. A replay records the tile the screen's search found: a tile centre (less 1 on a coordinate the symmetrical snap shifts) or a building's tile corner (see [When a player's command runs](battle-core.md#when-a-players-command-runs)).
 
   So the label's tile is the first of the tiles touching the recorded point, the one holding it first, whose centre the screen's search, run on the battle at the giving, sends to the recorded point. Driven from the label, the play is then sent on the replay's point. When no tile's centre does, the tile holding the point is named and the row flagged.
+
 - **An ability command**: the ability action of the champion slot whose unit is the one the command names (by its object id).
 - **Two commands of one seat in a window**: the first, in the replay's order, is the label; the others are counted as collisions and the row flagged. At 1-tick decisions only two commands given on one tick collide; at 5 ticks any two within five ticks do.
 - **A command the action space cannot say at the row** is labelled the wait and the row flagged:
   - its card is not in the row's hand (at 5 ticks, a card that came into the hand within the window);
-  - no champion slot's unit is the one an ability command names (an object id that names no slot's unit);
+  - no champion slot follows the unit an ability command names (an object id that names no slot's unit);
   - or a variant card's recorded option is not the one the client would pick now (the action names no option).
 - **Under the landing mask rule** (rule 2, the labeller's default; `withMaskVersion` and `label_replays(mask_version=...)` pick the rule) the tile the play landed on comes first. That is the tile of the game's grid holding the recorded point, when the screen's search from its centre sends to the point, which it does when the card lands there unmoved.
 
   That is the one tile the row's mask opens for the point. So a tap the screen moved before sending it is labelled with the tile it landed on, not the tile the player touched (which the replay does not record). The tiles above follow only when it does not send there.
 
   On a building's tile corner the tile holding the point in the seat's frame is the corner's other neighbour on a mirrored axis. Its centre may be moved onto the corner, and under rule 1 that tile is the label.
+
 - **A label the mask closes** is kept, and the row flagged: the client sent a command the environment's try would have refused (for example a play the battle core finds short of elixir at the giving, or given after the match was decided).
 
 Nothing is dropped: every command of the replay is a label, a collision, inexpressible, or after the labelling's end.
@@ -687,9 +732,11 @@ Under schema version 4 (2026-10-18: the screen's visibility rule, health bars, p
 
 At 1 tick 12 of 25, 9 of 25 and 10 of 33 recorded replays are driven exactly, and 18, 12 and 13 have the state reproduced. At 5 ticks 20 of 970 generated cases are driven exactly, and 253 have the state reproduced.
 
+Since 2026-11-11 the ability action also names a champion an action spawned (the Goblins hero's banner, the Barbarian Barrel hero's barbarian), by its game object id. On 200 battles of the 16.635.8 coverage set where a side with one of the two in its hero slot taps an ability, at 1-tick decisions: 681 ability commands, of which 334 named such a champion and were inexpressible before; now none is. Driven from the labels, the commands matched in kind, side, given and run tick and object id rose from 4,130 to 11,270 of 13,465, the replays driven exactly from 3 to 95 and those with the state reproduced from 4 to 140. The rest stop at a play's point or two seats' commands in the other order, as above.
+
 ## What is not offered yet
 
-- **A fork's copy by generated code**: `LadderEnv.fork` copies the battle by reflection (`DeepCopy`), through `sun.misc.Unsafe` (deprecated for removal from JDK 23) and the JDK's own layout of a lambda's captures. The plan: an annotation processor that writes each battle state class's copy at build time, with the lambdas that capture state made named classes, and `DeepCopy` kept as the test oracle that a copy reaches no original but the shared data. Waiting on a profile of the search: a fork's copy is about 1 ms against a look ahead's 160 ticks of a few milliseconds, so it is not yet what a look ahead mostly costs.
+- **A fork's copy by generated code**: `LadderEnv.fork` copies the battle by reflection (`DeepCopy`), through `sun.misc.Unsafe` (deprecated for removal from JDK 23) and the JDK's own layout of a lambda's captures. The plan: an annotation processor that writes each battle state class's copy at build time, with the lambdas that capture state made named classes, and `DeepCopy` kept as the test oracle that a copy reaches no original but the shared data. It is the largest gain left for a fork's speed ([Fork performance](performance/fork.md#what-is-left)); a profile of a search, of how much of its time is forks, is still to be taken.
 - **The enemy's champion slots and slot flags**: a seat sees only its own; the enemy's champion shows on the field as an entity.
 - **Deck slot rules**: the environment checks the slot flags' shape only; which cards a slot may hold, and how many slots a deck has, are the battle core's to refuse as the match starts.
 - **Levels**: every card is played at one level (`EnvConfig.level`, 11 by default) and every tower at `EnvConfig.towerLevel`; the header's `deck_level` and each row's `level` show them, and a labelled replay's vary.
@@ -742,8 +789,11 @@ The JVM starts once per process with the jars of the first `install`; another fo
 | `rewards` | float32 | `(count, 2)` |
 | `dones` | uint8 | `(count,)` |
 | `infos` | int32 | `(count, 12)` |
+| `fields` | int32 | `(count, ints)`, read-only, with `fields=True` only; None without |
 
-`reset(seeds, deck0, deck1, slots0=None, slots1=None)` takes one deck for all battles or one per battle, by card row name (`"Archer"`, as the tables name it), and each deck's slot flags the same way (eight values, `schema.slot_evolution` and `schema.slot_hero`; None for none).
+`VectorBattle(..., fields=True)` (Ladder vectors only, `VectorEnv.ladder(..., true)`) makes the vector export its fields too: each battle's block of the registry's `ints` integers (`metadata["fields"]`), written beside its observations at every decision, at a reset, a fork moved in (`fork_from`) and a replay's start, and cleared with them at a fault. `vector.fields` is read-only: it cannot be written, nor its flag turned back on, since the export relies on the rows it left 0 staying 0. Its fields are read by name through the registry ([The field registry and adapters](#the-field-registry-and-adapters)). Without `fields=True` no block is made and nothing changes; the observations, masks and records are the same bit for bit either way.
+
+`reset(seeds, deck0, deck1, slots0=None, slots1=None, setup0=None, setup1=None)` takes one deck for all battles or one per battle, by card row name (`"Archer"`, as the tables name it), each deck's slot flags the same way (eight values, `schema.slot_evolution` and `schema.slot_hero`; None for none), and each side's `SideSetup` the same way (one for all battles or a list with one per battle, an entry None for none; see [Side setups](#side-setups)). A `SideSetup`'s fields (`towers`, `king_level`, `tower_level`, `card_levels`) left None take the configuration's: the princess towers, `LadderConfig.tower_level` and `LadderConfig.level`.
 
 The vector also has `reset_env(i, seed)`, `set_autoreset(flag)`, `info(i)` (the info record by name), `seat_info(i, seat)` (below), `fault(i)`, `fault_counts()`, `fault_kind_counts()`, `replay_json(i)` (battle `i`'s episode so far as a replay document, `VectorEnv.replayJson`), `lookahead(indices, seats, actions, horizon_ticks)` (each request's seat observation and info record after a look ahead, `(n, 7024)` and `(n, 12)`, [Looking ahead](#looking-ahead)), `enemy_seen(i, seat)` and `enemy_unseen_slots(i, seat)` (what a seat's fork deals cards into) and `fork_from(source, index, seat, targets, shuffles=None, seeds=None, unseen_cards=None, unseen_slots=None)` (forks of a battle of `source` put into battles of this vector, [Looking ahead](#looking-ahead)).
 
@@ -772,12 +822,225 @@ The action count is `schema.actions` (the metadata's `actions`), the first abili
 - The id rule is not checked either: `vector.id_version` (the metadata's `id_version`, None for a synthetic vector) names it.
 - The mask rule is not checked: `vector.mask_version` (the metadata's `mask_version`, None for a synthetic vector) names it, and `LadderConfig(mask_version=1)` gives the rule of every tile. A model saved under one rule passes the check of a vector of the other, to be played or trained on under it.
 
+### The field registry and adapters
+
+The field export holds one block of `ints` 32-bit integers per environment (a numpy array of shape `(count, ints)`, int32), and the field registry (`org.crforge.env.Fields`, the metadata's `fields`) names every field in it: field `f` is `f.shape` integers at `f.offset`, row-major, the fields end to end in registry order. `crforge_env.fields.Registry` reads the registry from the metadata (`Registry.from_metadata(vector.metadata["fields"])`) or from a saved copy of that node (`Registry.from_file(path)`, the snapshot `python/tests/data/fields_v1.json` for one). It gives `version`, `ints`, `entity_capacity`, `enums` (per `enum:<name>` or `flags:<name>` unit, the labels by integer code or bit index, bit k being `1 << k`; the metadata writes the codes as strings, ascending) and `fields`, each a `Field` (`name`, `offset`, `shape`, `tag`, `units`, `frame`, `alias_of`, `v4`, and `size`, the integers it takes, 0 for an alias), in registry order; `registry.field(name)` gives one and raises `KeyError` for a name it lacks. Since 1.1 it also gives `rows`, the row facts ([The row facts](#the-row-facts)): per fact a read-only int32 array of one value per vocabulary id, empty where the node lists no values (the snapshot, a synthetic vector), and no facts at all for a 1.0 node; `row_units` gives each fact's units. Facts of different lengths, or a unit naming an enum the registry lacks, raise `ValueError`.
+
+The registry is checked as it is read, and a registry that fails raises `ValueError` naming the field: no two fields share an integer and every field lies inside the block; each tag is `public`, `seat` or `hidden`; a seat field's first axis is the seat (2); an `enum:<name>` or `flags:<name>` unit names an enum the registry has; an alias names a stored seat field of the same shape and offset, and is itself tagged `hidden`.
+
+`registry.check("1.0")` states the version a reader needs: it raises `RegistryVersionError` (a `ValueError`) unless the registry has the same major version and at least that minor version. Adding a field moves the minor version, so a reader of 1.0 still reads 1.1; renaming or removing a field, or changing its meaning, moves the major version. A field added in a minor version takes integers after every field of the versions before it, so their offsets hold, and the registry's list keeps the older fields first, in their order. Version 1.1 (2026-11-22) added the seat's own last plays and the row facts; every 1.0 field kept its name, offset, shape, units and frame.
+
+The tags make the honest choice the default:
+
+- `public` fields are shown to both seats (the battle clock);
+- `seat` fields are what a seat is shown, first axis the seat, coordinates in that seat's frame. A plain name (`entity.hp`, `enemy.elixir`) is always what the seat sees: the enemy's elixir as the seat counts it, an enemy's hit points only where the screen draws its health bar;
+- `hidden` fields are what a seat is not shown, or not in full. A true value has a name of its own, the seat field's name with `.true` after it (`entity.hp.true`, `enemy.elixir.true`), so it is never read by accident.
+
+An alias holds no integers: `enemy.elixir.true` is `own.elixir` read at the other seat, and its view is `own.elixir`'s with the seat axis flipped.
+
+The entity fields are a table of `entity_capacity` (256) rows, one entity a row, in the order the v4 packer goes through them: the towers and characters in the battle's order (oldest first), every one, seen by a seat or not, then the area effects and projectiles, newest first. `entity.visible` (a seat field) marks the rows each seat is shown; entities past the capacity are counted in `entity.export_overflow` (hidden).
+
+A seat or public field with a `v4` source names where its values sit in the v4 observation (`region`, `header` or `entity`, and the v4 index of each element past the seat and row axes); [The v4 adapter](#the-v4-adapter) reads them.
+
+`registry.views(block)` gives every field as a view of the block, shape `(count, *shape)`. Nothing is copied: views made once follow a block refreshed in place each step. The block must be a C-contiguous int32 array in the machine's byte order, of shape `(count, ints)`; anything else raises `ValueError`. `registry.view(block, names)` gives a `FieldView` of the named fields only: a read-only mapping whose arrays cannot be written, and where any other name, even one the registry has, raises `UndeclaredFieldError` (a `KeyError`) saying the field was not declared.
+
+An adapter (`crforge_env.adapters.Adapter`) builds a model's inputs from declared fields. It sets `name`, `registry_version`, `reads` (the fields it reads) and `outputs` (per output, the shape and dtype of one environment's array), and implements `observe(fields, seat)`, which gets a `FieldView` of its reads and returns one array per output, `(count, *shape)`, vectorised over the environments. `bind(registry)` checks the version and that every read exists (a `ValueError` names the missing ones), and `hidden_fields` lists the reads tagged `hidden` (`hidden` is true when there is any; `hidden_reads(registry)` works them out, and an adapter that reads its fields at another seat than the one it observes overrides it, as `OtherSeat` does, [Adapter sets and the run-level guard](#adapter-sets-and-the-run-level-guard)). `reset(done, seat)` lets an adapter with state forget the environments that ended; it does nothing by default. `adapter.view(block)` is `registry.view(block, adapter.reads)`.
+
+```python
+import numpy as np
+from crforge_env.adapters import Adapter, provenance, require_fair
+from crforge_env.fields import Registry
+
+class ElixirLead(Adapter):
+    name = "elixir_lead"
+    registry_version = "1.0"
+    reads = ("own.elixir", "enemy.elixir")  # both what the seat is shown
+    outputs = {"lead": ((), np.dtype(np.int32))}
+
+    def observe(self, fields, seat):
+        return {"lead": fields["own.elixir"][:, seat] - fields["enemy.elixir"][:, seat]}
+
+registry = Registry.from_metadata(vector.metadata["fields"])
+lead = ElixirLead()
+lead.bind(registry)
+require_fair(lead)  # raises HiddenFieldError if it read enemy.elixir.true
+out = lead.observe(lead.view(vector.fields), seat=0)["lead"]  # (count,)
+```
+
+This is the shared `crforge_env.adapters.ElixirLead` ([The shared adapters](#the-shared-adapters)), written out.
+
+`require_fair(*adapters)` raises `HiddenFieldError` (a `ValueError`) naming every adapter that reads a hidden field and the fields it reads, for a model that must play only on what its seat is shown. An adapter that reads hidden fields is still allowed elsewhere, a teacher or an analysis, say; the check is where fair play is required.
+
+`provenance(roles, registry)` records which fields each role of a run read, as data ready for JSON, to keep with the run and its checkpoints. Every adapter must be bound to a registry of the same version (an adapter may work out its reads as it binds); one that is not raises `ValueError`:
+
+```python
+provenance({"learner": [lead]}, registry)
+# {"registry": "1.1", "roles": {"learner": {"adapters": ["elixir_lead"],
+#   "reads": ["enemy.elixir", "own.elixir"], "hidden": False, "hidden_fields": []}}}
+```
+
+The roles and every role's reads and hidden fields are sorted, so the same adapters give the same record; a role's adapters stay in the order given.
+
+### The own plays and the row facts
+
+`own.plays.*` and `own.plays.count` (seat fields, since 1.1) are the seat's own last plays, the same rows, columns, units and frames as `enemy.plays.*` and `enemy.plays.count`: newest first, 8 rows, the point in the seat's frame. A seat sees all of its own plays, so each row holds the play from its run (card, cast, form, the placed point, `point_ticks` from the run) and has no `.true` counterpart; its flags hold `card_shown` and `point_shown` always, `mirror` for a Mirror's play, and `evolution_diamond` from the tick the other seat is shown the diamond. Past the plays the card and cast are -1 and every other column 0, as the enemy's rows. They are no part of the v4 observation. A test holds them to the battle's play records, to the other seat's hidden `enemy.plays.*.true` in full, and to the other seat's `enemy.plays.*` for every column it is shown, the frames turned.
+
+#### The row facts
+
+The metadata's `fields.rows` holds static facts of the data version, one integer per vocabulary id as `entity.row` names a row, per fact `{"units": ..., "values": [...]}`. They are read from the tables the environment loads, the rows as the battle core loads them, the same for every step and battle on those tables; a metadata without a vocabulary (the synthetic engine's, the snapshot) lists each fact with no values. A row of neither the characters nor the buildings table has the bar rule `not_unit` and every other fact 0; a character or building row the battle core refuses to load (no unit of a battle can be of it) has every attack fact -1.
+
+| Fact | Units | Value |
+|---|---|---|
+| `bar_rule` | `enum:bar_rule` | when an enemy unit of the row shows its health bar: `never`, `always`, `damaged` (from its first damage on, for its life) or `damaged_rolling` (as `damaged`, hidden while it runs an action that hides the bar while it rolls, as the Barb Log hero's roll) |
+| `hit_speed_ms` | ms | the row's HitSpeed, H; 0 for a row that does not attack |
+| `load_time_ms` | ms | the row's LoadTime, T |
+| `attack_step_ms` | ms | b, the attack time a tick adds at 100 percent hit speed: half the hit speed multiplier of the row's attack sequence step, 50 without one; -1 when the row's steps differ |
+| `attack_start_delay_ms` | ms | D, the time an attack that starts from another state is held at 0, 0 for most rows; -1 when the steps differ |
+| `attack_traits` | `flags:attack_traits` | `load_first_hit` (the timer restarts from 0 and the load from T after each hit; never a crown tower), `charge` (a charged unit, flag `charged`, hits on its first attack tick), `dash`, `special` |
+
+Where `entity.hp` is -1 on a character row, its hit points are known in one case: the bar rule is `damaged`, the row is not a trail (`entity.row` not -1) and the flags do not hold `underground`. The unit is undamaged, so its hit points are `entity.max_hp` exactly (its shield is its starting shield, which no fact gives). They are not known for the rule `never`, for `damaged_rolling` (undamaged, or rolling: the roll hides the bar whatever the damage) or for a unit underground (the screen shows no bar of it; an enemy ground unit travelling underground is its trail, its row, maximum hit points and level -1).
+
+The time until a unit can attack next, from A = `entity.attack_ms`, L = `entity.load_ms` and p = `entity.hit_speed_percent`. Each tick (50 ms) its targeting runs (not while it deploys) the unit's targeting first takes 50 off the load countdown, to no less than 0, whatever its buffs; then, on a tick it attacks, the attack time advances, and the next hit fires on the tick it crosses a multiple of H. If the unit attacks on every tick from the next one on, the ticks n until that tick are:
+
+1. s = floor(b * p / 100), the attack time a tick adds; with H = 0, s below 1 (a stun or a freeze) or b = -1 there is no next hit to count.
+2. Flag `charged` with A = 0: n = 1. The flag is still set on the tick of the charge's hit, when A already holds H, and the next step counts that tick.
+3. A above 0: n = ceil(((floor(A / H) + 1) * H - A) / s).
+4. A = 0: k = ceil(D / 50) when `entity.state` is not `attacking`, else 0, and Lc = max(L - 50 * (k + 1), 0). For T at most H, n = k + max(1, ceil((H - T + Lc) / s)); for T above H, with j = max(k + 1, ceil((L - H) / 50)), n = j - 1 + ceil(H / s).
+
+The time is 50 * n ms. It is exact while the unit keeps a target in range, nothing resets its timers (taking a new target or losing one may) and its hit speed percent stays, but for three limits: under a speed-up and a slow-down at once the battle scales the step twice and s may be 1 ms off; a row with `dash` or `special` attacks otherwise in its dash or special range; an action that makes a hit land at once is not shown. A unit still deploying does not attack yet, nor run its load countdown; one underground does not attack yet, its countdown running; a king tower attacks only once awake, and once the match is over every attack timer is held at 0. `org.crforge.env.Fields.rowFacts()` documents the facts and the formula in full.
+
+### The v4 adapter
+
+`crforge_env.adapters.v4.V4Adapter` rebuilds each seat's schema version 4 observation, bit for bit, from the exported fields. It reads every field the registry gives a `v4` source, plus `entity.visible` and `entity.count`, and no hidden field, so `require_fair` accepts it. A seat's v4 rows are the first `entity.count[s]` table rows whose `entity.visible[s]` is 1, in row order, the k-th of them v4's row k (`entity.visible` marks the rows a seat is shown, and past the 200 rows v4 keeps it lists no more); the seat entity columns hold v4's values on those rows and 0 on every other one, and every header int no source names is 0. Seat fields are already in the seat's frame, so nothing is mirrored. `observe(fields, seat)` gives one seat, `observe_both(fields, out=None)` both, `(count, 2, 7024)`, equal to `vector.observations` while `entity.export_overflow` is 0. All its indices come from the registry at bind, and it is vectorised over environments and rows. Its inverse, `python/tests/fieldgen.py`, makes a field block from v4 observations for the tests.
+
+```python
+registry = Registry.from_metadata(vector.metadata["fields"])
+v4 = V4Adapter(vector.schema)
+v4.bind(registry)
+view = v4.view(vector.fields)  # made once: it follows the block as the vector steps
+out = np.zeros(vector.observations.shape, dtype=np.int32)
+vector.step()
+v4.observe_both(view, out=out)  # equal to vector.observations
+```
+
+Given the same `out` back on the next step, `observe_both` does not clear it: it writes the header, the rows each seat lists now and zeros over the rows it filled last time past the counts now, since every other int is still 0 from before. Nothing else may write the array between the calls (an array scaled or edited in place must be given as a new array, which is cleared first); another v4 adapter writing the same memory in between is noticed, and the array is then cleared as a new one.
+
+The migration gate, `python/tests/test_v4_gate.py`, holds it so at every decision, for both seats, with `entity.export_overflow` 0 everywhere and no decision left out: random mask-legal battles on several decks (evolution and hero slots, a champion) on one thread and three, played until episodes end and autoreset starts new ones; forks moved in, as the battle is and as each seat knows it; starts on replays the vector wrote and on the example battles; `reset_env` mid-run; and a faulted battle, cleared. Rebuilding both seats costs about 0.9 ms a call on 64 environments and 3 ms on 256 when the array is cleared every call ([Performance](#performance)), on top of a Ladder step, and about a third less when the same array is given back; the Java v4 packer stays beside it, unchanged.
+
+### The shared adapters
+
+`crforge_env.adapters` holds adapters any model may use, each derived from fields its seat is shown, as the seat's player works them out. Each reads seat and public fields only, so `hidden` is false and `require_fair` accepts it, and each is vectorised over the environments. `observe(fields, seat)` gives the outputs of one seat.
+
+The per row adapters `attack_cooldown` and `enemy_hit_points` work out their values on the rows each seat is shown and fill the rest of the table with -1 and False, and `attack_cooldown` finds each target among the living rows by one sorted search. Both seats a call, at 128 environments and 6 threads, they take about 0.8 ms and 0.35 ms beside a Ladder step of about 2.5 ms (median of 200 steps; load average 7 to 11, a training run beside it, so indicative); worked over every row of the table, they took about 12 ms and 0.9 ms.
+
+**`ElixirLead`** (`elixir_lead`, registry 1.0, stateless) reads `own.elixir` and `enemy.elixir`. Its output `lead`, int32 per environment, is the seat's elixir less the enemy's elixir as the seat counts it ([The enemy's elixir as a player counts it](#the-enemys-elixir-as-a-player-counts-it)), in ten-thousandths of an elixir. It never reads the enemy's own count.
+
+**`EnemyCycle`** (`enemy_cycle`, registry 1.0, stateless) is the enemy's card cycle as the seat's player tracks it from the plays the screen shows. It reads `enemy.plays.kind`, `enemy.plays.card` and `enemy.seen.card`, and nothing of the enemy's own hand, queue or deck.
+
+A card played goes to the back of the queue and the queue's first card fills its hand slot, so the queue is always the last 4 cards played, the oldest of them coming back first, and the hand is the deck's other 4 cards. So:
+
+- a queue place holds the card of its play when the screen has shown that card. It is unknown while the screen has not (a tunnelling card before its unit comes up) and, before the enemy's 4th play, for a place holding a card the enemy has not played yet;
+- a card seen is known to be in the hand when it is not in the queue and every one of the last 4 plays is shown: every card seen was played, and a played card is either among the last 4 plays or back in the hand. While one of the last 4 plays is not shown it may have been any card seen, so none is known to be in the hand;
+- with all 8 cards seen and the last 4 plays shown, the whole hand is known;
+- a Mirror's play cycles the Mirror (its play's `card`), not the card it repeated (its `cast`);
+- a play enters the play rows on the tick it runs, so a card the enemy has placed and that has not run yet counts in its hand, as on the player's screen. The enemy's own hand and queue refill the played card's slot a moment after the run; the adapter gives the cycle that refill settles.
+
+Its outputs, per environment:
+
+| Output | Shape and type | What it is |
+|---|---|---|
+| `queue` | `(4,)` int32 | the queue's cards by vocabulary id in the order they come back (the first is the enemy's next card), -1 for a place not known |
+| `hand` | `(4,)` int32 | the cards known to be in the hand by vocabulary id, in the order of `enemy.seen.card`, -1 beyond |
+| `hand_known` | int32 | how many cards of the hand are known |
+| `all_seen` | bool | all 8 of the enemy's cards have been seen |
+| `settled` | bool | every one of the enemy's last 4 plays is shown (or was never made): the condition for any card to be known in the hand |
+
+The sizes come from the registry at `bind`: the deck is `enemy.seen.card`'s 8 places, the hand `own.hand.card`'s 4, the queue the rest.
+
+**`UnitAge`** (`unit_age`, registry 1.0, stateful) reads `game.tick`, `entity.visible` and `entity.id`. Its output `age`, `(entity_capacity,)` int32 per environment and aligned with the entity table, is per row the ticks since the seat was first shown the row's entity: `game.tick` now less the tick of the first observation that showed it (0 at that observation), and -1 on a row the seat is not shown. An entity the seat was shown and no longer sees keeps its first tick, as its id stays the same ([Entity ids](#entity-ids)).
+
+It keeps, per environment and seat, the tick each of the seat's entity ids was first shown, from the observations it is given, so the age counts from the first observation that showed the entity: less than a decision's ticks after it appeared on the screen.
+
+- `reset(done, seat)` forgets the seat's ids in the environments `done` marks. Call it for both seats after reading the last observation of an episode (the `dones` of a step) and for an environment whose battle was replaced (`reset_env`, `fork_from`, a replay's start), as their ids are numbered afresh. A battle whose clock went back since the last observation is started afresh too, as after an autoreset.
+- `bind` forgets every state, and one adapter keeps the state of one vector's environments: observing fields of another number of environments raises `ValueError`.
+- Its state does not follow forks or look aheads. It is the adapter's own record of the observations it was given, and nothing of it is in the battle. A fork moved into an environment or a look ahead's observation is a battle whose earlier observations the adapter did not see there, so an age read on it counts from whatever that environment's record holds. Reset an environment a fork is moved into, and read a look ahead's ages with an adapter of its own, knowing they count from the fork.
+
+The adapters of registry 1.1 also read the row facts, static facts of the data version the registry holds ([The row facts](#the-row-facts)). They are no field of a step and are the same for every seat, so they are no read and no hidden field; `bind` takes them and refuses a registry whose facts hold no values (the snapshot, a synthetic vector) with `ValueError`. Each output is per entity row, `(entity_capacity,)` per environment and aligned with the entity table, and its rows not shown, and the projectiles and area effects, read -1 and false.
+
+**`AttackCooldown`** (`attack_cooldown`, registry 1.1, stateless) reads `entity.visible`, `entity.kind`, `entity.row`, `entity.state`, `entity.flags`, `entity.attack_ms`, `entity.load_ms`, `entity.hit_speed_percent`, `entity.deploy_ms`, `entity.id`, `entity.target` and `own.result`, with the facts `hit_speed_ms`, `load_time_ms`, `attack_step_ms`, `attack_start_delay_ms` and `attack_traits`. Per character or tower row it counts the ms until the next hit by the rule of [The row facts](#the-row-facts), if the unit attacks on every tick from the next one on:
+
+| Output | Type | What it is |
+|---|---|---|
+| `ms` | int32 | 50 * n, the ms until the next hit; -1 where no count is made: a trail, a row that does not attack or that the battle core refused, a row whose steps differ (b, or D for an attack starting from 0, -1), a stunned or frozen unit (the step below 1) |
+| `known` | bool | `ms` was counted |
+| `exact` | bool | counted, and none of the cases the rule does not cover: a row with the `dash` or `special` trait, a unit still deploying or underground, a king tower not awake, a unit whose tags forbid it to attack (`no_attack`) or that is not alive, a unit attacking with no target or a target the seat is not shown alive (its `entity.target` among the `entity.id` of the shown rows alive), a match over (`own.result` not running) |
+
+Even exact, the count holds while the unit attacks the same target in range from the next tick on, nothing resets its timers and its hit speed stays, and the step may be 1 ms off under a speed-up and a slow-down together. A unit attacking with no target, or one whose target has fallen, holds its timers, so its count would never run down: it is not exact.
+
+On one-tick decisions over Ladder battles of random plays (16.635.8), every exact count of a unit that then attacked the same living target at the same hit speed until the count ran out was the tick its timer next crossed a multiple of its hit speed: 21886 of 21886 counts over 2000 ticks of 4 battles in the test below, and 32312 of 32338 (99.9 percent) over 3000 ticks, where the misses were one princess tower whose timer restarted while it kept a living target. Held to the same target whether it lived or not, 32436 of 32466 (99.9 percent) agreed.
+
+**`EnemyHitPoints`** (`enemy_hit_points`, registry 1.1, stateless) reads `entity.visible`, `entity.kind`, `entity.row`, `entity.hp`, `entity.max_hp` and `entity.flags`, with the fact `bar_rule`, and never the true hit points. A character's or tower's hit points are known where `entity.hp` shows them (0 or more: the seat's own, every tower, an enemy unit whose health bar the screen draws), and where it is -1 and the bar rule says no bar means undamaged ([The row facts](#the-row-facts)): the rule `damaged`, not a trail and not `underground`, the hit points being `entity.max_hp`. Not known: the rules `never` and `damaged_rolling`, a unit underground, a trail.
+
+| Output | Type | What it is |
+|---|---|---|
+| `hp` | int32 | the hit points where known, -1 elsewhere |
+| `known` | bool | `hp` is known |
+| `fill` | float32 | the health bar's fill, `hp / max_hp`, where known and `max_hp` is above 0; -1 elsewhere |
+
+Over 1200 decisions of 4 Ladder battles of random plays on a deck with the Dark Prince and the Miner (16.635.8), every known value equalled the true hit points (85980 rows, no mismatch): 99.7 percent of the character and tower rows shown were known, 98.6 percent of the enemy characters, and 751 of the 1007 enemy characters whose bar the screen did not draw.
+
+**`OwnPlays`** (`own_plays`, registry 1.1, stateless) reads `own.plays.count` and `own.plays.*` ([The own plays and the row facts](#the-own-plays-and-the-row-facts)) and gives them for one seat: `count` (int32) and per column `card`, `cast`, `form`, `ticks`, `x`, `y`, `kind`, `flags` and `point_ticks` an int32 array of the 8 play rows, newest first, in the seat's frame.
+
+### Adapter sets and the run-level guard
+
+`AdapterSet(adapters, forbid_hidden=False)` binds, resets and observes several adapters as one model's inputs:
+
+- `bind(registry)` binds every adapter; `reads` is every adapter's reads, each once, in the adapters' order; `view(block)` is the `FieldView` of them;
+- `observe(fields, seat)` gives every adapter's outputs keyed `"<adapter name>.<output>"`, in the order of the adapters and of their outputs, and `outputs` declares them the same way. Each adapter is handed a `FieldView` of its own reads only, so it cannot read a field another adapter of the set declared;
+- `reset(done, seat)` resets every adapter;
+- `hidden_fields` and `hidden` say what any adapter reads that the seat is not shown;
+- `provenance(role)` is the provenance record of one role reading the set (`provenance({role: adapters}, registry)`).
+
+Two adapters of one name, or two output keys that clash, raise `ValueError`.
+
+`forbid_hidden=True` is the run-level guard: the set refuses every adapter that reads a hidden field, with `HiddenFieldError` naming each and its hidden fields. It checks the adapters already bound when the set is made, and every adapter at `bind`, since an adapter may work out its reads as it binds. A run that builds its inputs on such a set cannot read a field its seat is not shown by mistake.
+
+```python
+from crforge_env.adapters import AdapterSet, ElixirLead, EnemyCycle, UnitAge, V4Adapter
+
+inputs = AdapterSet([V4Adapter(vector.schema), ElixirLead(), EnemyCycle(), UnitAge()], forbid_hidden=True)
+inputs.bind(Registry.from_metadata(vector.metadata["fields"]))
+view = inputs.view(vector.fields)
+out = inputs.observe(view, seat=0)  # out["v4.observation"], out["enemy_cycle.queue"], ...
+```
+
+`OtherSeat(adapter)` observes an adapter at the other seat of each environment: `observe(fields, s)` is the inner adapter's at seat `1 - s`, as a critic that reads the other seat's observation reads it, and `reset(done, s)` resets the inner adapter's seat `1 - s`. Its name is the inner adapter's with `@other_seat` after it (`v4@other_seat`), and its reads and outputs are the inner adapter's. A seat field read at the other seat is what the other seat is shown, not this one, so its hidden fields are all its reads but the public ones: the guard refuses it, and a provenance record lists it as hidden.
+
+### Provenance records
+
+A run keeps what each role of it read as a provenance record, the format of `provenance` ([The field registry and adapters](#the-field-registry-and-adapters)): the registry's version and, per role, its adapters in order, the sorted reads, whether any is hidden and the sorted hidden fields.
+
+`evaluate` records the roles `policy` and `opponent` in its result (`EvaluationResult.provenance`). A policy is handed its seat's v4 observation, so it is recorded as the `v4` adapter's reads, unless it names the adapters it reads in an `adapters` attribute (`crforge_env.evaluation.policy_adapters(policy, registry)` gives them, bound). `random_opponent` and `wait_opponent` name none (`adapters = ()`), as they read no field: the random opponent reads its mask alone. A policy that reads the other seat's observation names `OtherSeat` among its adapters and is recorded as hidden.
+
+The example trainer ([A minimal PPO trainer](#a-minimal-ppo-trainer)) keeps its record in the checkpoint, `policy.pt`'s `provenance`, with the roles `learner` (the policy), `critic` (the value head), `opponent` and `eval_opponent`. Its model is handed the learner seat's own v4 observation, its first `--entities` rows, for the policy and the value head alike, so both are the `v4` adapter's reads. The opponent in self-play is the same model on the other seat's own observation, also `v4`; the scripted bot reads the v4 observation (`v4`), the random and wait opponents nothing:
+
+```python
+{"registry": "1.0", "roles": {
+  "critic": {"adapters": ["v4"], "reads": ["enemy.crowns", ...], "hidden": False, "hidden_fields": []},
+  "eval_opponent": {"adapters": [], "reads": [], "hidden": False, "hidden_fields": []},
+  "learner": {"adapters": ["v4"], "reads": ["enemy.crowns", ...], "hidden": False, "hidden_fields": []},
+  "opponent": {"adapters": [], "reads": [], "hidden": False, "hidden_fields": []}}}
+```
+
+The model uses only some of the fields of the observation it is handed (the header amounts it scales, the towers, the cards, the entity columns it embeds). The record lists every field of that observation, as the model could read any of them.
+
 ### The wrappers
 
 Two wrappers over a vector of one battle, both with autoreset off:
 
-- `ClashParallelEnv(deck0, deck1, install=..., tables=..., slots0=None, slots1=None)`: a parallel multi-agent environment whose agents `seat_0` and `seat_1` play sides 0 and 1. Each agent's observation is its seat's 7024 integers in its own frame; an agent left out of the actions waits. `action_mask(agent)` gives an agent's mask.
-- `ClashGymEnv(deck, opponent_deck, install=..., tables=..., opponent=..., seat=0, slots=None, opponent_slots=None)`: a single-agent environment for the learner on `seat`, `slots` and `opponent_slots` each deck's slot flags. The other seat is played by `opponent(observation, mask, rng)` (`random_opponent`, a random open action three decisions in ten, `wait_opponent` and the scripted `ScriptedBot` below come with it). `action_masks()` gives the learner's mask as booleans, the method masked-action trainers call.
+- `start_from_replay(i, replay, tick)` and `start_from_replays(indices, replays, ticks)` start battles mid-match on replays (JSON text or parsed), as [Starting mid-match](#starting-mid-match) says; a start that cannot be made raises `ValueError` and changes nothing. Both wrappers take it as a reset option: `reset(options={"replay": replay, "start_tick": tick})`, the replay's decks and setups in place of the ones given.
+- `ClashParallelEnv(deck0, deck1, install=..., tables=..., slots0=None, slots1=None, setup0=None, setup1=None)`: a parallel multi-agent environment whose agents `seat_0` and `seat_1` play sides 0 and 1. Each agent's observation is its seat's 7024 integers in its own frame; an agent left out of the actions waits. `action_mask(agent)` gives an agent's mask.
+- `ClashGymEnv(deck, opponent_deck, install=..., tables=..., opponent=..., seat=0, slots=None, opponent_slots=None, setup=None, opponent_setup=None)`: a single-agent environment for the learner on `seat`, `slots` and `opponent_slots` each deck's slot flags, `setup` and `opponent_setup` each side's `SideSetup`. The other seat is played by `opponent(observation, mask, rng)` (`random_opponent`, a random open action three decisions in ten, `wait_opponent` and the scripted `ScriptedBot` below come with it). `action_masks()` gives the learner's mask as booleans, the method masked-action trainers call.
 
 The observation space is a box of int32 of the seat's 7024 integers, not floats. Its values are vocabulary ids, codes, flags and integer amounts, and an encoder embeds the ids and scales the amounts itself.
 
@@ -873,7 +1136,8 @@ result.wins, result.losses, result.draws, result.truncated, result.win_rate
 - `truncated` (cut short by the tick limit or a fault);
 - `faults` by kind;
 - `illegal` (the policy's actions refused as illegal);
-- `win_rate` (wins over all episodes).
+- `win_rate` (wins over all episodes);
+- `provenance`, what the policy and the opponent read ([Provenance records](#provenance-records)).
 
 The policy plays seat 0 in the even environments and seat 1 in the odd ones, so an even `envs` gives each side half the episodes. Each environment plays a fixed share of the episodes, so which ones count does not depend on which end first. The battle seeds and each seat's generator are drawn from `seed`, so a run is reproduced by it.
 
@@ -927,6 +1191,38 @@ A fault is never a result. When a battle's episode ends by a fault (a refusal of
 
 A trainer bootstraps such a step as it bootstraps a tick limit, and never learns from it as a loss or a win. A tick limit (`LadderConfig.max_ticks`) truncates the same way, with `fault` `none`. A reset whose new episode faults before its first decision raises `BattleFaultError` with the fault.
 
+### A minimal PPO trainer
+
+`python/examples/ppo.py` is a PPO trainer on the vector in one file, in the shape of CleanRL's PPO: an example to read and to copy, not a framework. torch is not a dependency of `crforge-env`, so it is added for the run:
+
+```bash
+cd python
+uv run --with torch python examples/ppo.py --install ../env/build/install/env --tables ~/.crforge/tables/<data version> --out runs/ppo --minutes 20
+```
+
+- **The policy.** The header's amounts are scaled to about 0 to 1, the card ids go through one embedding of the vocabulary, and the first 64 entity rows (`--entities`; towers and characters are listed first) go through a shared network pooled by mean and max. One masked categorical covers every action; its logits are built the way the action is: the wait, each hand slot's logit plus a tile's (one tile head for the four slots, given the slot's card), then the champion abilities.
+- **The seats.** The learner plays one seat of each battle, seat 0 in even battles and seat 1 in odd ones, against `--opponent` (`random` by default, `scripted` or `wait`), or both seats of every battle with `--opponent self`. Both sides play one deck (`--deck`, eight card row names).
+- **The reward.** The match's result (+1, -1, 0 for a draw), plus `--shaping` (0.5) times the change of the tower balance: the seat's share of tower hit points left less the enemy's.
+- **Episode ends.** The step after a battle's end restarts it and ignores its actions, so that step's sample is left out of the loss. An episode cut short by a fault or a tick limit takes no shaping on its last step and bootstraps from the value of that step's own observation, as [Faults are truncations](#faults-are-truncations) asks.
+- **The run folder.** Every `--eval-every` updates (20) `evaluate` plays the policy against `--eval-opponent` and adds a row to `curve.csv`; `policy.pt` holds the weights, the settings, the vector's metadata and the run's provenance record ([Provenance records](#provenance-records)), and `metadata.json` the metadata alone. `runs/` is ignored by git.
+
+`--help` lists the rest (the battles and their threads, the rollout length, the PPO coefficients, the device).
+
+Measured on 2026-11-19 on one Mac (Apple M4 Pro, 14 cores, JDK 21.0.9, Python 3.12.7, torch 2.15.0), data version 16.635.8, with other work running (1-minute load average 8 to 13). One run of 20 minutes with the defaults: the deck `Knight`, `Archer`, `Musketeer`, `Giant`, `MiniPekka`, `Fireball`, `Arrows`, `Zap` on both sides at level 11, the learner on one seat of 64 battles on 4 threads against the random opponent, rollouts of 128 decisions, on the CPU. Each evaluation is 32 battles against the random opponent, the same seeds every time.
+
+| updates | learner decisions | minutes | vs random |
+|---:|---:|---:|---:|
+| 0 | 0 | 0 | 16 of 32 (0.50) |
+| 20 | 163,659 | 1.1 | 28 of 32 (0.88) |
+| 60 | 490,853 | 3.2 | 30 of 32 (0.94) |
+| 100 | 818,031 | 5.3 | 27 of 32 (0.84) |
+| 140 | 1,145,187 | 7.2 | 32 of 32 (1.00) |
+| 200 | 1,635,723 | 10.0 | 32 of 32 (1.00) |
+| 300 | 2,453,184 | 15.3 | 31 of 32 (0.97) |
+| 387 | 3,164,309 | 20.0 | 32 of 32 (1.00) |
+
+From update 140 on, every evaluation won 30 to 32 of its 32 battles. The run made about 2,600 learner decisions a second, the updates and evaluations included, and no battle faulted. The same policy then lost 32 of 32 battles against `ScriptedBot`: a policy trained only against random play never had to answer an attack at the bridge. Training against the scripted bot (`--opponent scripted`) or in self-play is where to go from here; this example stops at showing the loop.
+
 ### Tests and checks
 
 ```bash
@@ -965,6 +1261,10 @@ Schema version 3 adds:
 - the state names and scales against the Java `Schema`;
 - the entity columns read by name.
 
+The field export's tests: in Java (`FieldsTest`, `FieldExportTest`), the registry against its committed snapshot and every exported field against the observations; in Python, the registry read and checked (`tests/test_field_registry.py`), the read-only views and the declared reads, `require_fair` and provenance (`tests/test_adapters.py`), the block of a vector (`tests/test_field_export.py`), the v4 adapter on random, capped and overflowing blocks made by its inverse and on an array given back (rewritten where it changed, cleared after another adapter wrote it or a call raised; `tests/test_adapter_v4.py`), and the migration gate ([The v4 adapter](#the-v4-adapter), `tests/test_v4_gate.py`).
+
+The shared adapters' tests: on blocks written by hand (`tests/test_derived_adapters.py`), each reads no hidden field, the elixir lead, the cycle's queue and known hand before any play, before the 4th play, with all 8 cards seen, with a play not shown among the last 4 and before them, and a Mirror's play, and the ages of entities shown, hidden and shown again, per seat, reset, and after a clock that goes back; `AdapterSet`, its guard and `OtherSeat` (`tests/test_adapter_set.py`); and on Ladder battles of random plays (`tests/test_derived_ladder.py`), the lead equal to the v4 header's elixir less the enemy's, the cycle's cards seen equal to `enemy_seen` and `enemy_unseen_slots` and its queue and known hand equal to the enemy's own wherever known (on a deck with a tunnelling card and a Mirror), and each age growing by the decision ticks, through episode ends. The registry 1.1 adapters: on blocks written by hand with hand-written row facts (`tests/test_fact_adapters.py`), the cooldown of an attack under way, a hit just fired, a load to run first, a tower's first hit, half hit speed, a stun, a charge and its hit, a load above the hit speed, a start delay, rows whose steps or delays differ, a refused row, a trail and a projectile, and the cases it marks not exact; the hit points shown, a fallen tower, no bar under each bar rule, underground, a trail and a projectile; the own plays; and a 1.0 registry or one without facts refused. On Ladder battles (`tests/test_fact_ladder.py`), each cooldown held to the tick the next hit fires on one-tick decisions (99.5 percent at least), every hit point known equal to `entity.hp.true`, and the own plays equal to the other seat's true record of them, the frames turned, and to points of their side's commands in the battle's replay. The evaluation's provenance records are held on synthetic battles (`tests/test_provenance_records.py`), and the example trainer's tests read the checkpoint's.
+
 Schema version 4 adds the play kinds and flags, the unknown value (-1) and the new fields against the Java `Schema`, and the bounds of the enemy plays' kinds, flags and forms not yet shown. The scripted bot leaves an enemy hidden or underground out of its spells' targets and takes an enemy whose health bar the screen does not draw as unhurt.
 
 The label tests write an episode of the environment as a replay (`VectorBattle.replay_json`) and label it back. At 1-tick decisions its own observations, masks and hand slots come back and the labels drive the same battle. A crawl record of it, plain or compressed, is labelled as the replay document is, on one thread or two, in memory or written to a folder.
@@ -991,11 +1291,13 @@ The scripted bot's tests hold:
   - a deck's win condition played in each bot-against-bot battle (a tank on its back line, any other at the bridge);
   - a siege building placed at the bridge, or on the open tile nearest to it when it does not land there unmoved.
 
-CI runs them in the `python` job of `build-and-test.yml`, on the tables of the lock's version built from the data repository's copy of the asset files.
+The example trainer's tests (`tests/test_ppo_example.py`) run it as a user does, on synthetic environments: a tiny training against the random opponent and one in self-play each write a curve with an evaluation before the first update, at the interval and at the end, and a checkpoint of finite weights with the vector's metadata; and with short episodes the steps that restart a battle are not counted as decisions. They are skipped without torch, and the run says so.
+
+CI runs them in the `python` job of `build-and-test.yml`, on the tables of the lock's version built from the data repository's copy of the asset files. A step of its own installs the CPU build of torch and runs the example trainer's tests.
 
 ### The Python-side benchmark
 
-`crforge-env-bench --install <env/build/install/env> --tables <folder>` steps a vector of 1, 16, 64 and 256 environments of each engine (`--engine` picks one) for 200 decisions, 3 trials after a warm-up, with a random open play 3 decisions in 10 a seat drawn on arrays in Python. It times the whole loop: the action draw, the call into the JVM and the reads of rewards and dones.
+`crforge-env-bench --install <env/build/install/env> --tables <folder>` steps a vector of 1, 16, 64 and 256 environments of each engine (`--engine` picks one; `--fields` makes the Ladder vectors export their fields too, and `--adapter v4` also rebuilds both seats' v4 observations from them after every step, inside the timed loop, reporting that call's cost in a column of its own) for 200 decisions, 3 trials after a warm-up, with a random open play 3 decisions in 10 a seat drawn on arrays in Python. It times the whole loop: the action draw, the call into the JVM and the reads of rewards and dones.
 
 Every battle is the same match of two decks of card row names (`Knight`, `Archer`, `Musketeer`, `Giant`, `MiniPekka`, `Fireball`, `Arrows`, and `Zap` or `Goblins`). The best trial is reported, with the spread over the trials.
 
@@ -1032,6 +1334,10 @@ Measured on 2026-10-16 on one Mac (Apple M4 Pro, 14 cores, JDK 17.0.14), with ot
 | `synthetic` | 256 | 4 | 4,334 +/- 111 | 1,109,385 | - |
 
 Schema version 3 (2026-10-18) writes 6,792 integers a seat instead of 2,528, and reads each entity's buffs, target and timers off the core. It was measured with `crforge-env-bench --engine ladder --counts 64 --threads 1 --steps 400 --repeats 5`, version 2 and version 3 alternated three times each on data version 16.402.21. One thread steps 17,900 to 18,300 decisions a second under version 2 and 16,900 to 17,900 under version 3 (best of 5 trials each; 1-minute load average 6 to 7, other work running): about 4 percent slower, within the spread of a busy machine.
+
+The field export (`--fields`, 2026-11-22) costs a Ladder decision about 4 us: export off and on alternated three times each with `crforge-env-bench --engine ladder --counts 64 --threads 1 --steps 400 --repeats 5` on data version 16.635.8, JDK 21, one thread steps 17,200 to 18,600 decisions a second without it and 17,100 to 17,400 with it (best of 5 trials each; 1-minute load average 3.9 to 4.7, other work running), about 6 percent slower. The export builds each block in a scratch of its thread and copies out only the entity table's rows in use; without `--fields` nothing of it runs.
+
+Reading the observations through the v4 adapter instead costs more. With `crforge-env-bench --engine ladder --counts 64 256 --threads 1 --steps 400 --adapter v4` (3 runs, 3 to 5 trials each, alternated with `--fields` alone; data version 16.635.8, JDK 21, Python 3.12.7, numpy 2.5.5; 1-minute load average 4.4 to 5.0 at each run's start, other work running), `V4Adapter.observe_both` into one array made once takes 885 to 950 us a call on 64 environments (about 14 us an environment) and 2,970 to 3,130 us on 256 (about 12 us an environment), on battles of up to about 70 rows a seat (about 7 ms on 256 environments of 200 rows a seat, on blocks made by `tests/fieldgen.py`). One thread then steps 12,700 to 13,400 decisions a second on 64 environments and 13,600 to 14,200 on 256, against 16,000 to 16,600 and 16,700 to 16,800 with the export alone: about 20 percent fewer. The Java packer writes the same observations at no cost past the step. Given the same array back each call (it is not cleared then, see [the v4 adapter](#the-v4-adapter)), the rebuild took about a third less (7 to 40 percent on 64 to 1,024 environments, 1 and 6 threads), timed against the clearing rebuild on the same steps: at 128 environments and 6 threads about 1.6 ms a call against 2.7 ms, beside a Ladder step of about 2.6 ms (load average 9 to 22, a training run beside it). What is left is mostly the gathers of the listed rows out of the field block, whose entity tables keep every seat's 256 rows.
 
 A seat's observation is 27 kilobytes, so a 64-battle vector's observations are 3.5 megabytes a step (1.3 under version 2), and a replay labelled at 1-tick decisions holds about 27 kilobytes a row in memory.
 

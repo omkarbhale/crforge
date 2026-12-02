@@ -60,6 +60,7 @@ import org.crforge.core.pathfinding.GridEntity;
 import org.crforge.core.pathfinding.GridEntityState;
 import org.crforge.core.pathfinding.GridUnitState;
 import org.crforge.core.pathfinding.IndexNeighbourQuery;
+import org.crforge.core.pathfinding.combat.AreaDamage;
 import org.crforge.core.pathfinding.combat.HitPoints;
 import org.crforge.core.pathfinding.combat.PackedLevel;
 import org.crforge.core.pathfinding.grid.CellCosts;
@@ -377,6 +378,44 @@ public class BattleWorld implements HolderPasses {
    */
   @Getter private boolean skipKamikazeOnDiscardedHit;
 
+  /** Client 17 drains hits and healing queued by phase 3 again within the same tick. */
+  private boolean repeatDamageDrain;
+
+  /** Client 17 settles inline damage amounts before adding them to the queue. */
+  @Getter private boolean settleTypedDamageAtQueue;
+
+  /**
+   * Whose attack a reflect deals its damage back once for. Client 17 keys it by the source of the
+   * hit, before the swap to the parent a source rides on, so each of a rider's own attacks strikes
+   * the parent; client 16.635.13 keys it by the one struck, the parent, whose riders' shots then
+   * share one key until the parent attacks itself.
+   */
+  @Getter private boolean reflectKeyedBySource;
+
+  /**
+   * Client 17's damage entry takes no side: a queued hit's side is its attacker's, and none (-1)
+   * for a hit with no attacker. Earlier clients' entry takes the side it is handed, so a hit with
+   * no attacker may still kill for a side (the evolved Dart Goblin's poison, see {@link
+   * HitQueue#dealQueuedDamage}).
+   */
+  @Getter private boolean queuedHitSideFromAttacker;
+
+  /**
+   * Client 17's buff apply refuses a buff with a death spawn on a unit whose Kamikaze hit has ended
+   * with no Kamikaze time: the end of the hit deleted the unit's death spawn buffs, and none is put
+   * back before its kill, so a curse that reaches it in the same tick leaves no death spawn.
+   * Earlier clients list it, and the kill makes its death spawn.
+   */
+  @Getter private boolean deathSpawnBuffRefusedAfterKamikaze;
+
+  /**
+   * Client 17 keeps, on each buff instance, every source's latest application, and gives the
+   * instance the highest level among the sources whose application has not run out whenever one
+   * applies it (see {@link BuffInstance#applyFromSource}). Earlier clients keep the higher level of
+   * the instance and the application.
+   */
+  @Getter private boolean buffLevelBySource;
+
   /**
    * Which bit of an entity's tag word each flag is, as the loaded game tags table numbers the tags;
    * every entity of the battle shares it. No flag has a bit until the tables are loaded.
@@ -389,8 +428,7 @@ public class BattleWorld implements HolderPasses {
   /**
    * Loads the game's tables into the battle: declares their variables and game tags and keeps the
    * records and action rows built from them, which the battle's entities build their actions from.
-   * The battle models the rules of one game client, so tables of a data version that client has not
-   * run are refused, whatever their rows: they would play under rules they were never run with.
+   * The data version selects the supported client's rules; other versions are refused.
    *
    * @param tables the game tables of one data version
    * @throws UnsupportedOperationException for tables of a data version the battle does not model
@@ -402,28 +440,38 @@ public class BattleWorld implements HolderPasses {
     this.flagBits = EntityFlags.of(tables);
     this.records = new BattleRecords(tables);
     this.actions = new ActionRows(tables, records);
-    // The game reads both globals' rows with no test for a missing one, so tables without either
-    // are refused, naming it, rather than read as a clear flag.
+    // 17.456 removed both switches and keeps their enabled behavior. Earlier clients read the
+    // globals strictly; an absent row there still indicates incompatible data.
+    boolean fixedRules = GameVersions.CLIENT_17_456_DATA.contains(tables.version());
+    holder.setActionCountdownBeforeCleanup(fixedRules);
+    repeatDamageDrain = fixedRules;
+    settleTypedDamageAtQueue = fixedRules;
+    reflectKeyedBySource = GameVersions.CLIENT_17_456_DATA.contains(tables.version());
+    queuedHitSideFromAttacker = fixedRules;
+    deathSpawnBuffRefusedAfterKamikaze = fixedRules;
+    buffLevelBySource = fixedRules;
+    // Client 17 aims a jump at the landing node it started for, which a pushback's end does not
+    // drop with the route; earlier clients aim it at the route's node.
     this.movementGlobals =
-        movementGlobals.withResetChargeDuringPushbackWhenMovementDisabled(
-            records.globalBoolean(RESET_CHARGE_DURING_PUSHBACK));
-    this.skipKamikazeOnDiscardedHit = records.globalBoolean(SKIP_KAMIKAZE_ON_DISCARDED_HIT);
+        movementGlobals
+            .withResetChargeDuringPushbackWhenMovementDisabled(
+                fixedRules || records.globalBoolean(RESET_CHARGE_DURING_PUSHBACK))
+            .withJumpAimsAtLandingNode(GameVersions.CLIENT_17_456_DATA.contains(tables.version()));
+    this.skipKamikazeOnDiscardedHit =
+        fixedRules || records.globalBoolean(SKIP_KAMIKAZE_ON_DISCARDED_HIT);
   }
 
   /**
-   * Refuses tables whose data version is not one the battle models: a data version game client
-   * 16.635.1 has run ({@link GameVersions#CLIENT_16_635_1_DATA}).
+   * Refuses tables whose data version is not one the battle models.
    *
    * @param tables the game tables
    * @throws UnsupportedOperationException for any other data version
    */
   public static void requireModelled(GameTables tables) {
-    if (!GameVersions.CLIENT_16_635_1_DATA.contains(tables.version())) {
+    if (!GameVersions.BATTLE_DATA.contains(tables.version())) {
       throw new UnsupportedOperationException(
-          "the battle models the rules of game client "
-              + GameVersions.CLIENT_16_635_1
-              + ", which runs data versions "
-              + new TreeSet<>(GameVersions.CLIENT_16_635_1_DATA)
+          "the battle models data versions "
+              + new TreeSet<>(GameVersions.BATTLE_DATA)
               + "; it does not play tables of data version "
               + tables.version());
     }
@@ -676,8 +724,9 @@ public class BattleWorld implements HolderPasses {
    * Whether someone else holds a lock on a hooking projectile's target: the battle's locks, made by
    * a collector's first step (a capture, a net) or held by a unit on itself through its ability
    * (the Boss Bandit's, a rerolling Barbarian's), are asked about the owner and the target on
-   * channel 0. Asked on every step of the flight; only the arrival and the hooked step read the
-   * answer.
+   * channel 0. Asked on every step of the flight and kept for that step only: only the arrival's
+   * and a hooked step's answer count, so a lock met on an earlier step and gone by the arrival
+   * leaves the hook as any other.
    *
    * @param projectile the hooking projectile
    */
@@ -690,35 +739,17 @@ public class BattleWorld implements HolderPasses {
   }
 
   /**
-   * Refuses a hooked projectile whose target someone else now holds a lock on: the hook lets the
-   * target go at once, the target's following ended and the projectile released, which no reference
-   * holds. A hook arriving at a held target does not hook it (an ordinary arrival); this is the
-   * step after a hook, the target held only once pulled.
+   * The let-go of a hooked projectile whose target someone else now holds a lock on: a target that
+   * is a character no longer follows the hook. The projectile's step then releases it. Nothing asks
+   * a state of anyone: the target's own state visit, finding nothing to follow, has it stand, and
+   * the owner waiting for the pull stays in its waiting state.
    *
    * @param projectile the hooked projectile
    */
-  public void refuseLockedHook(ProjectileEntity projectile) {
-    WorldEntity target = projectile.getTarget();
-    throw new UnsupportedOperationException(
-        projectile.name()
-            + " hooked "
-            + target.name()
-            + ", which another now holds, letting it go not modelled");
-  }
-
-  /**
-   * Refuses a hook arriving at a target someone else held a lock on during its flight but no longer
-   * does: the lock is asked on each step and only the arrival's answer counts, so the hook would
-   * take the target, but no reference holds such an arrival.
-   *
-   * @param projectile the hooking projectile
-   */
-  public void refuseHookAfterLock(ProjectileEntity projectile) {
-    throw new UnsupportedOperationException(
-        projectile.name()
-            + " hooks "
-            + projectile.getTarget().name()
-            + ", which another held during its flight and no longer does, not modelled");
+  public void letGoOfHeldTarget(ProjectileEntity projectile) {
+    if (projectile.getTarget() instanceof CharacterEntity target) {
+      target.follow(null);
+    }
   }
 
   /**
@@ -2119,6 +2150,20 @@ public class BattleWorld implements HolderPasses {
   }
 
   /**
+   * Tells every observer what the area of a projectile's impact did, once its victims are dealt.
+   * Only an impact that dealt its area is told: one with no damage, and no push it always applies,
+   * returns before it collects anyone and is not.
+   *
+   * @param projectile the projectile that landed
+   * @param area the circle it dealt, about its impact point
+   * @param outcome who stood in it, whom the validator accepted, and whom it damaged
+   */
+  public void projectileAreaDamaged(
+      ProjectileEntity projectile, AreaDamage.Area area, AreaDamage.Outcome outcome) {
+    events.projectileAreaDamaged(projectile, area, outcome);
+  }
+
+  /**
    * The area effect a projectile's impact makes: at the impact point, for the projectile's side and
    * at its level re-based on the area effect's rarity, handed to the holder, which gives it its id
    * at once and admits it at the tick's closing cleanup, where the projectile itself leaves. The
@@ -2385,8 +2430,8 @@ public class BattleWorld implements HolderPasses {
    * it loses it as its target, the one flying among them, handing nothing back; each flies on to
    * its aim, where the unit last stood for it, and lands on nothing. The switch's entry runs the
    * same hook, but a projectile launched in the step the unit starts across joins the battle after
-   * it, so its own first flight step lets the unit go. A hook that would let its target go so,
-   * whose flight goes on reading the target it let go, is refused.
+   * it, so its own first flight step lets the unit go. A Fisherman's hook is let go of the same
+   * way: with its target gone, the step's own test ends its flight there, with no impact.
    *
    * <p>A projectile aimed at the unit whose row keeps its target through the reset
    * (AllowResetTarget cleared) is left alone, as at a warp: it keeps the unit as its target,
@@ -2399,10 +2444,6 @@ public class BattleWorld implements HolderPasses {
    * @param unit its target
    */
   public void targetRoutingInFlight(ProjectileEntity projectile, CharacterEntity unit) {
-    if (projectile.getData().dragBackSpeed() >= 1) {
-      throw new UnsupportedOperationException(
-          projectile.name() + " lets " + unit.name() + " go as it routes across, not modelled");
-    }
     for (BattleEntity entity : holder.entities()) {
       if (entity instanceof ProjectileEntity p
           && p.getTarget() == unit
@@ -3484,6 +3525,10 @@ public class BattleWorld implements HolderPasses {
    * by, as the impact's damage passes it by. Unlike an area effect it has no filter of its own, so
    * the air and the ground are reached alike.
    *
+   * <p>It reads no group: the impact refuses a projectile of an Arrows wave or of a volley linked
+   * into one group before it comes here, as the game bounds that buff by the group's circle and
+   * keeps the objects it reached in a list of the group's.
+   *
    * @param projectile the projectile that landed
    * @param x the impact point along the width
    * @param y the impact point along the length
@@ -3716,7 +3761,13 @@ public class BattleWorld implements HolderPasses {
    */
   public boolean pushByArea(WorldEntity victim, int fromX, int fromY, int distance) {
     return victim instanceof CharacterEntity character
-        && character.pushedByArea(fromX, fromY, distance);
+        && character.pushedByAreaDamage(fromX, fromY, distance);
+  }
+
+  @Override
+  public boolean repeatAfterPostHooks() {
+    // Client 17 repeats the drain and phase 3 until both queues are empty.
+    return repeatDamageDrain && hits.hasQueuedDamageOrHealing();
   }
 
   @Override

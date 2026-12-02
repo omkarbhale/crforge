@@ -52,7 +52,12 @@ import org.crforge.core.pathfinding.target.TargetView;
             + " LOGIC_SKIP_KAMIKAZE_ON_DISCARDED_HIT, which the world reads from the tables."
             + " Still refused, reached by no row: a buff on damage beside an area radius, whose"
             + " area branch the 16.635.1 drain no longer has; the rest of that path is not"
-            + " traced.")
+            + " traced. Traced on game client 16.635.1 and refused, reached by no row of"
+            + " 16.635.8: what the drain does with a buff's damage over time from a character"
+            + " source whose buffs scale its hits or that has a BuffOnDamage, or from a"
+            + " projectile source with a character shooter or an after-damage TargetBuff. Refused"
+            + " as not established: the same from a projectile source a tower shot, which the"
+            + " game may credit as it credits a character shooter.")
 @RequiredArgsConstructor(access = AccessLevel.PACKAGE)
 public final class HitQueue {
 
@@ -377,7 +382,8 @@ public final class HitQueue {
       TakeDamage.Damage damage,
       int added,
       int directionX,
-      int directionY)
+      int directionY,
+      Integer settledAmount)
       implements QueuedHit {}
 
   /**
@@ -455,6 +461,11 @@ public final class HitQueue {
    * the drain, for the run's side.
    */
   private final List<QueuedHit> queuedHits = new ArrayList<>();
+
+  /** Client 17 drains healing in insertion order before draining damage. */
+  private record BuffHealDue(WorldEntity target, BuffInstance buff, int amount, int maxPercent) {}
+
+  private final List<BuffHealDue> queuedHeals = new ArrayList<>();
 
   /**
    * Where each entity's queued total starts in {@link #queuedHits}: the number of hits queued when
@@ -549,6 +560,11 @@ public final class HitQueue {
    * the opponent go as for a kill of that side (see {@link EntityDeaths#entityDied}). A hit dealt
    * after the tick's drain waits for the next tick's.
    *
+   * <p>Client 17's damage entry takes no side: it takes the record's side from the hit's attacker
+   * alone, so a hit with none keeps none (see {@link BattleWorld#isQueuedHitSideFromAttacker}). A
+   * target such a hit kills dies for no side: its death pays no elixir and schedules no killed
+   * action.
+   *
    * @param target the view the hit resolved against
    * @param damage hit points the hit deals, before the target's guards and the clamp to zero
    * @param directionX direction of the hit along the arena's width
@@ -557,7 +573,8 @@ public final class HitQueue {
    */
   public void dealQueuedDamage(
       TargetView target, int damage, int directionX, int directionY, int side) {
-    queuedHits.add(new DirectHitDue(null, target, damage, directionX, directionY, side, false));
+    int recorded = world.isQueuedHitSideFromAttacker() ? -1 : side;
+    queuedHits.add(new DirectHitDue(null, target, damage, directionX, directionY, recorded, false));
   }
 
   /**
@@ -665,17 +682,18 @@ public final class HitQueue {
    * launched are never struck back. A source riding on a parent is replaced by the parent. The one
    * struck must not be untouchable, must be of the other team, and must stand strictly inside the
    * reflect radius plus both collision radii. It takes the reflect's buff, at the unit's level and
-   * for its side, on every reflected hit; and once per attack - the struck one's attack count and
-   * id, so the shots of riders share their parent's key until the parent attacks itself, listed on
-   * the unit and never cleared - the reflected damage at the unit's level, its crown tower column
-   * against a crown tower. That damage is not dealt here: it is appended to the damage queue, as
-   * the damage entry queues any hit, and the drain, which reads the queue's count again after every
-   * hit, deals it in the same drain after every hit queued before it (see {@link
-   * #reflectedHitNow}), through the damage entry with the unit as the attacker, the battle's holds
-   * and the hidden test lifted. So a shot that lands on the attacker in the same step meets its
-   * shield before the reflected damage does, a hit that kills the unit runs its death before the
-   * one struck back takes the damage, and a child the struck one leaves as it dies is made after
-   * both.
+   * for its side, on every reflected hit; and once per attack - an attack count and id, listed on
+   * the unit and never cleared: on client 17 the source's, taken before the swap to the parent, so
+   * each of a rider's own attacks strikes its parent; before it the struck one's, so the shots of
+   * riders share their parent's key until the parent attacks itself - the reflected damage at the
+   * unit's level, its crown tower column against a crown tower. That damage is not dealt here: it
+   * is appended to the damage queue, as the damage entry queues any hit, and the drain, which reads
+   * the queue's count again after every hit, deals it in the same drain after every hit queued
+   * before it (see {@link #reflectedHitNow}), through the damage entry with the unit as the
+   * attacker, the battle's holds and the hidden test lifted. So a shot that lands on the attacker
+   * in the same step meets its shield before the reflected damage does, a hit that kills the unit
+   * runs its death before the one struck back takes the damage, and a child the struck one leaves
+   * as it dies is made after both.
    */
   private void reflect(
       WorldEntity target,
@@ -742,9 +760,11 @@ public final class HitQueue {
             level,
             target,
             target.side());
-    // The once-per-attack key is the struck one's, after the swap to the parent: a rider's shots
-    // all count as its parent's current attack.
-    if (struck.getHitPoints() == null || !target.reflectOnce(struck)) {
+    // The once-per-attack key: on client 17 the source's, before the swap to the parent, so each
+    // of a rider's own attacks counts; before it the struck one's, after the swap, so a rider's
+    // shots all count as its parent's current attack.
+    WorldEntity keyed = world.isReflectKeyedBySource() ? source : struck;
+    if (struck.getHitPoints() == null || !target.reflectOnce(keyed)) {
       world
           .getEvents()
           .reflected(
@@ -1191,13 +1211,13 @@ public final class HitQueue {
    * entry, which adds each one's damage to the entity's queued total and the drain empties:
    * travelling hits, direct hits, a projectile's hit on its one target, the shares of a character's
    * or a projectile's area and the hits of a buff's damage over time. A damage-taking action's hit
-   * is queued by an entry of its own, which adds nothing to the total: its amount is worked out
-   * only at the drain, so it never counts here. The entity's hit points' own visit empties the
-   * total in the third component pass (see {@link #emptyQueuedTotal}), so a hit queued before it in
-   * the tick - a targeting visit's direct hit, an area's share - is not counted by a travelling hit
-   * flying in the post-hooks, though it is dealt at the drain all the same; held by crawled battles
-   * where a Hunter's volley met a target another unit's hit kills on the same step, each pellet
-   * that reaches it then stopping at it.
+   * is queued by an entry of its own, which adds nothing to the total, including client 17's entry
+   * that already holds its settled amount. The entity's hit points' own visit empties the total in
+   * the third component pass (see {@link #emptyQueuedTotal}), so a hit queued before it in the tick
+   * - a targeting visit's direct hit, an area's share - is not counted by a travelling hit flying
+   * in the post-hooks, though it is dealt at the drain all the same; held by crawled battles where
+   * a Hunter's volley met a target another unit's hit kills on the same step, each pellet that
+   * reaches it then stopping at it.
    *
    * <p>Client 16.635.1 asks no global here and keeps only this test; its globals table has no
    * V16_PROJECTILE_DAMAGE_BUG. Client 16.402.17 asked that global first and, with it clear, held
@@ -1234,7 +1254,7 @@ public final class HitQueue {
       } else if (hit instanceof ProjectileHitDue single && single.target() == entity) {
         queued += single.damage();
       }
-      // A damage-taking action's hit adds nothing: its amount is worked out only at the drain.
+      // The separate typed entry does not add to the target's queued-damage total.
     }
     return queued >= hitPoints.getHitPoints() + hitPoints.getShield();
   }
@@ -1270,12 +1290,23 @@ public final class HitQueue {
    * for the hidden one: a hidden character, a tunnelling one among them, is not pushed. A
    * projectile that stops at collisions is finished by a hit that landed on an entity with hit
    * points left, and the pass ends; held by the Hunter's pellets in the reference battle
-   * card_Hunter.
+   * card_Hunter. Refused: a body whose row has an OnHitTargetAction, which the game runs on each
+   * object the body hits.
    *
    * @return true when the hit finished the projectile
    */
   boolean travellingHit(ProjectileEntity projectile, WorldEntity entity, int x, int y, int hitId) {
     ProjectileData data = projectile.getData();
+    // The game's travelling hit runs the row's OnHitTargetAction on each object it hits, once per
+    // object, after the hit is queued. That run is not modelled: a body with the action is refused
+    // as soon as it meets an object on its way, rather than passing it by without the action.
+    if (data.onHitTargetAction() != null) {
+      throw new UnsupportedOperationException(
+          data.name()
+              + " is a flying body with the OnHitTargetAction "
+              + data.onHitTargetAction()
+              + ", which its hits on its way would run, not modelled");
+    }
     if (data.onlyEnemies() && (entity.side() & 1) == (projectile.side() & 1)) {
       return false;
     }
@@ -1420,9 +1451,25 @@ public final class HitQueue {
       directionX = target.getView().getX() - projectileSource.getX();
       directionY = target.getView().getY() - projectileSource.getY();
     }
+    boolean settle = world.isSettleTypedDamageAtQueue();
+    if (settle && !target.acceptsTypedDamage(damage.damagesHidden())) {
+      return;
+    }
+    Integer settledAmount =
+        settle
+            ? actionDamageAmount(target, source, areaSource, projectileSource, damage, added)
+            : null;
     queuedHits.add(
         new ActionDamageDue(
-            source, areaSource, projectileSource, target, damage, added, directionX, directionY));
+            source,
+            areaSource,
+            projectileSource,
+            target,
+            damage,
+            added,
+            directionX,
+            directionY,
+            settledAmount));
   }
 
   /**
@@ -1449,6 +1496,22 @@ public final class HitQueue {
    * @param damage the row's damage type
    */
   void queueAreaDamage(AreaEffectEntity source, WorldEntity target, AreaDamageType damage) {
+    if (world.isSettleTypedDamageAtQueue()) {
+      queueActionDamage(
+          source,
+          target,
+          new TakeDamage.Damage(
+              damage.baseDamage(),
+              damage.towerDamage(),
+              damage.buildingDamage(),
+              false,
+              false,
+              false,
+              true,
+              false),
+          0);
+      return;
+    }
     queuedHits.add(
         new TypedHit(
             null,
@@ -1459,6 +1522,11 @@ public final class HitQueue {
             target.getView().getY() - source.getY(),
             source,
             damage));
+  }
+
+  /** Whether another damage/healing drain is needed after phase 3. */
+  boolean hasQueuedDamageOrHealing() {
+    return !queuedHits.isEmpty() || !queuedHeals.isEmpty();
   }
 
   /**
@@ -1473,6 +1541,18 @@ public final class HitQueue {
    * a kill action's or a tiebreaker's clearing's kill; a reflect's damage.
    */
   void drainTypedHits() {
+    for (int index = 0; index < queuedHeals.size(); index++) {
+      BuffHealDue due = queuedHeals.get(index);
+      WorldEntity target = due.target();
+      if (target.getHitPoints() != null) {
+        int before = target.getHitPoints().getHitPoints();
+        target.takeTypedHeal(due.amount(), due.maxPercent());
+        if (due.buff() != null) {
+          world.getEvents().buffHealed(target, due.buff(), due.amount(), before);
+        }
+      }
+    }
+    queuedHeals.clear();
     queuedTotalStarts.clear();
     // The drain reads the queue's length again after each hit, so a hit queued while it runs - a
     // reflected attack's damage - is dealt in this drain too, after every hit queued before it.
@@ -1641,6 +1721,58 @@ public final class HitQueue {
     queuedTotalStarts.clear();
   }
 
+  /** The inline damage pipeline, evaluated at queue time on client 17 and at drain on 16. */
+  private static int actionDamageAmount(
+      WorldEntity target,
+      WorldEntity source,
+      AreaEffectEntity areaSource,
+      ProjectileEntity projectileSource,
+      TakeDamage.Damage damage,
+      int added) {
+    int amount = 0;
+    if ((target.getView().getFlags() & target.getView().getFlagBits().noDamage()) == 0) {
+      amount =
+          damage.amount(
+                  target.getTargetView().isCrownTowerTarget(), target.getTargetView().building())
+              + added;
+      if (damage.levelScaled() && source != null) {
+        amount =
+            LevelScaling.scale(
+                ScalingGlobals.standard(),
+                amount,
+                source.getPackedLevel(),
+                ScalingMode.CARD_DAMAGE,
+                source.getData().rarity());
+      } else if (damage.levelScaled() && areaSource != null) {
+        amount =
+            LevelScaling.scale(
+                ScalingGlobals.standard(),
+                amount,
+                areaSource.getPackedLevel(),
+                ScalingMode.CARD_DAMAGE,
+                areaSource.getData().rarity());
+      } else if (damage.levelScaled() && projectileSource != null) {
+        // A projectile's own row and level, as its own damage is scaled; it carries no buffs, so
+        // no percentages follow.
+        amount =
+            LevelScaling.scale(
+                ScalingGlobals.standard(),
+                amount,
+                projectileSource.packedLevel(),
+                ScalingMode.CARD_DAMAGE,
+                projectileSource.getData().rarity());
+      }
+      if (source != null && !damage.noAmplification()) {
+        refuseTypedPercents(source, "a damage-taking action's hit");
+        amount = Math.max(amount, 0);
+      }
+      if (!damage.noProtection()) {
+        amount = Math.max(target.getBuffs().damageReduction(amount), 0);
+      }
+    }
+    return amount;
+  }
+
   /**
    * Deals a damage-taking action's hit: nothing to a target without hit points; nothing at all from
    * a target that takes no damage; otherwise the damage's amount for the target - its tower amount
@@ -1679,60 +1811,23 @@ public final class HitQueue {
             ? null
             : due.projectileSource();
     TakeDamage.Damage damage = due.damage();
-    int amount = 0;
-    if ((target.getView().getFlags() & target.getView().getFlagBits().noDamage()) == 0) {
-      amount = damage.amount(target.getTargetView().isCrownTowerTarget()) + due.added();
-      // A source that has left is none of the three here: the game's reference to it is cleared as
-      // it leaves, so its hit takes no level scaling and no percentages, as a hit without a source.
-      // A recorded battle holds that for a projectile source. An area effect leaves before its hit
-      // is drained only as the tiebreaker's clearing removes it, and from then on every hit is
-      // held, so such a hit lands nothing whatever its amount: recorded battles hold that. For a
-      // character source, and for an area effect source while hits are not held, no recording
-      // holds the step it leaves at against the game's, so a scaled hit with an amount from one
-      // that has left stays refused (an amount of 0 scales to 0 at any level).
-      if (damage.levelScaled()
-          && amount != 0
-          && ((source == null && due.source() != null)
-              || (areaSource == null && due.areaSource() != null && !world.isHitsHeld()))) {
-        throw new UnsupportedOperationException(
-            "a damage-taking action's hit of an amount scaled by the level of a character or area"
-                + " effect source no longer in the battle is not modelled");
-      }
-      if (damage.levelScaled() && source != null) {
-        amount =
-            LevelScaling.scale(
-                ScalingGlobals.standard(),
-                amount,
-                source.getPackedLevel(),
-                ScalingMode.CARD_DAMAGE,
-                source.getData().rarity());
-      } else if (damage.levelScaled() && areaSource != null) {
-        amount =
-            LevelScaling.scale(
-                ScalingGlobals.standard(),
-                amount,
-                areaSource.getPackedLevel(),
-                ScalingMode.CARD_DAMAGE,
-                areaSource.getData().rarity());
-      } else if (damage.levelScaled() && projectileSource != null) {
-        // A projectile's own row and level, as its own damage is scaled; it carries no buffs, so
-        // no percentages follow.
-        amount =
-            LevelScaling.scale(
-                ScalingGlobals.standard(),
-                amount,
-                projectileSource.packedLevel(),
-                ScalingMode.CARD_DAMAGE,
-                projectileSource.getData().rarity());
-      }
-      if (source != null && !damage.noAmplification()) {
-        refuseTypedPercents(source, "a damage-taking action's hit");
-        amount = Math.max(amount, 0);
-      }
-      if (!damage.noProtection()) {
-        amount = Math.max(target.getBuffs().damageReduction(amount), 0);
-      }
+    if (due.settledAmount() == null
+        && damage.levelScaled()
+        && (target.getView().getFlags() & target.getView().getFlagBits().noDamage()) == 0
+        && damage.amount(
+                    target.getTargetView().isCrownTowerTarget(), target.getTargetView().building())
+                + due.added()
+            != 0
+        && ((source == null && due.source() != null)
+            || (areaSource == null && due.areaSource() != null && !world.isHitsHeld()))) {
+      throw new UnsupportedOperationException(
+          "a damage-taking action's hit of an amount scaled by the level of a character or area"
+              + " effect source no longer in the battle is not modelled");
     }
+    int amount =
+        due.settledAmount() != null
+            ? due.settledAmount()
+            : actionDamageAmount(target, source, areaSource, projectileSource, damage, due.added());
     int before = hitPointsOf(target);
     // The hit's cause: the area effect, the projectile or the character, building or tower.
     SpawnHost cause =
@@ -2046,6 +2141,10 @@ public final class HitQueue {
    * forgets as the game clears it - kills with nothing as what killed it, for its side, so the
    * killed action's cause is that side alone (see {@link EntityDeaths#entityDied}).
    *
+   * <p>The drain deals the hit as it deals any queued hit, so what a source does to its hits it
+   * would do to this one too; the hit is refused where that would change anything (see {@link
+   * #refuseBuffHitSource}).
+   *
    * @param due the queued hit
    */
   private void dealBuffDamageNow(BuffHitDue due) {
@@ -2061,7 +2160,9 @@ public final class HitQueue {
       throw new UnsupportedOperationException(
           target.name() + " reflects and takes a buff's damage from a character, not modelled");
     }
-    DamageResult result = target.takeDamageOverTime(due.damage(), source);
+    DamageResult result =
+        target.takeDamageOverTime(due.damage(), source, due.buff().getBuff().damage());
+    refuseBuffHitSource(target, source, result);
     reflect(target, (BattleEntity) source, before, result, 0, 0);
     world.getEvents().buffDamaged(target, due.buff(), due.damage(), before, result);
     // Every object a buff's source can be is a battle entity; with no source, nothing.
@@ -2075,6 +2176,67 @@ public final class HitQueue {
   }
 
   /**
+   * Refuses a buff's hit whose source would do more to it in the game than the battle core does.
+   * The game's damage drain deals a buff's hit as any queued hit, its source handed on with it, so
+   * for a hit the damage entry lets through:
+   *
+   * <ul>
+   *   <li>a character source scales it by the damage percents of the buffs it carries, the crown
+   *       tower one on a crown tower too, and applies its BuffOnDamage to the carrier after it;
+   *   <li>a projectile source credits its character shooter with the hit, and applies its
+   *       TargetBuff to the carrier after it unless the row applies that before the damage.
+   * </ul>
+   *
+   * <p>Whether the game credits a tower that shot the projectile as it credits a character is not
+   * established, so a projectile source a tower shot is refused too.
+   *
+   * <p>None of this is modelled for a buff's hit, and no buff of damage over time of 16.635.8 has
+   * such a source: only area effects and the evolved Snowball's rolling projectiles, with no
+   * shooter and no target buff, are seen as sources. The hit count of a character source is kept
+   * (see {@link WorldEntity#takeDamageOverTime}); a source that does nothing more deals the hit as
+   * it is.
+   *
+   * @param target the carrier the hit was dealt to
+   * @param source the buff's source as the hit was queued, or null for none
+   * @param result what the hit did
+   */
+  private static void refuseBuffHitSource(
+      WorldEntity target, SpawnHost source, DamageResult result) {
+    if (!result.accepted()) {
+      return;
+    }
+    String refused = null;
+    if (source instanceof WorldEntity dealer) {
+      BuffComponent buffs = dealer.getBuffs();
+      if (buffs.damagePercent() != 100
+          || (target.getTargetView().isCrownTowerTarget()
+              && buffs.crownTowerDamagePercent() != 100)) {
+        refused = dealer.name() + ", whose buffs' damage percents the game scales it by";
+      } else if (dealer.buffOnDamageAtDrain() != null && dealer.buffOnDamageTimeAtDrain() != 0) {
+        refused = dealer.name() + ", whose BuffOnDamage the game applies to the carrier after it";
+      }
+    } else if (source instanceof ProjectileEntity projectile) {
+      ProjectileData data = projectile.getData();
+      if (projectile.getOwner() instanceof CharacterEntity shooter) {
+        refused =
+            projectile.name() + ", whose shooter " + shooter.name() + " the game credits with it";
+      } else if (projectile.getOwner() instanceof TowerEntity tower) {
+        refused =
+            projectile.name()
+                + ", whose shooter is the tower "
+                + tower.name()
+                + ", which the game may credit with it";
+      } else if (data.targetBuff() != null && !data.applyBuffBeforeDamage()) {
+        refused = projectile.name() + ", whose TargetBuff the game applies to the carrier after it";
+      }
+    }
+    if (refused != null) {
+      throw new UnsupportedOperationException(
+          target.name() + " takes a buff's damage over time from " + refused + ", not modelled");
+    }
+  }
+
+  /**
    * Gives one heal of a buff's heal over time to its entity, capped by the buff's over-heal share,
    * and tells the observers.
    */
@@ -2082,6 +2244,16 @@ public final class HitQueue {
     int before = target.getHitPoints().getHitPoints();
     target.takeHeal(heal, buff.getBuff().allowedOverHealPercent());
     world.getEvents().buffHealed(target, buff, heal, before);
+  }
+
+  /** Queues client 17's per-hit healing for the healing pass before the damage drain. */
+  void queueBuffHeal(WorldEntity target, BuffInstance buff, int heal) {
+    queuedHeals.add(new BuffHealDue(target, buff, heal, buff.getBuff().heal().maxHealPercent()));
+  }
+
+  /** An action's typed heal shares the buff healing queue and drain. */
+  void queueActionHeal(WorldEntity target, int amount, int maxPercent) {
+    queuedHeals.add(new BuffHealDue(target, null, amount, maxPercent));
   }
 
   /**

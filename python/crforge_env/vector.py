@@ -107,6 +107,28 @@ class LadderConfig:
 
 
 @dataclass(frozen=True)
+class SideSetup:
+    """One side's setup at reset (``org.crforge.env.SideSetup``): its tower troop and the levels of
+    its towers and deck cards, as a player's account gives them. A field left None takes the
+    vector's configuration: the princess towers, :attr:`LadderConfig.tower_level` for the king and
+    the princess towers, :attr:`LadderConfig.level` for every card. Checked against the tables at
+    reset: a setup the game cannot hold refuses the whole call (``ValueError``)."""
+
+    towers: str | None = None
+    """the tower selection, a row name of the tables' support cards that the battle core builds:
+    ``"King_PrincessTowers"``, ``"King_CannonTowers"`` (the Cannoneer), ``"King_KnifeTowers"``
+    (the Dagger Duchess) or ``"King_ChefTowers"`` (the Royal Chef)"""
+    king_level: int | None = None
+    """the king tower's level: a summoner level of the tables' exp levels"""
+    tower_level: int | None = None
+    """the level of the two princess slots' towers, counted from 1 across all rarities, within the
+    levels of the tower selection's rarity"""
+    card_levels: Sequence[int] | None = None
+    """the level of each deck card by deck index, eight of them, counted from 1 across all
+    rarities, each within the levels of its card's rarity"""
+
+
+@dataclass(frozen=True)
 class Fault:
     """Why an environment's episode ended with no result (``org.crforge.env.EnvFault``)."""
 
@@ -123,9 +145,11 @@ class Fault:
     signature, or the writing failed"""
 
 
-def _view(buffer, dtype) -> np.ndarray:
-    """A numpy view of a Java direct buffer, sharing its memory."""
-    array = np.frombuffer(memoryview(buffer), dtype=dtype)
+def _view(buffer, dtype, readonly: bool = False) -> np.ndarray:
+    """A numpy view of a Java direct buffer, sharing its memory; ``readonly`` makes it one that
+    cannot be written, its flag never turned back on (a read-only memory view under it)."""
+    memory = memoryview(buffer)
+    array = np.frombuffer(memory.toreadonly() if readonly else memory, dtype=dtype)
     if array.flags["OWNDATA"]:
         raise RuntimeError("the buffer was copied, not viewed")
     return array
@@ -240,6 +264,11 @@ class VectorBattle:
     - ``rewards``: float32 ``(count, 2)``
     - ``dones``: uint8 ``(count,)``
     - ``infos``: int32 ``(count, info_ints)``
+    - ``fields``: int32 ``(count, ints)``, the field export, each environment's block of the
+      registry's ``ints`` (``metadata["fields"]``), refreshed in place with the observations and
+      read-only (it cannot be written, nor its flag turned back on); None unless the vector was
+      made with ``fields=True`` (Ladder battles only). Without it no block is made and nothing
+      changes
 
     At start the schema is read from the vector's metadata and its version checked; ``metadata``
     holds the export (schema, configuration and, for Ladder battles, the vocabulary by name with
@@ -260,9 +289,12 @@ class VectorBattle:
         synthetic_fault_at: int = -1,
         synthetic_fault_kind: str = "bug",
         jvm_args: Sequence[str] = (),
+        fields: bool = False,
     ):
         if engine not in ENGINES:
             raise ValueError(f"engine is one of {ENGINES}, not {engine!r}")
+        if fields and engine != "ladder":
+            raise ValueError("only a ladder vector exports fields: a synthetic one has no battle")
         _jvm.start(install, jvm_args)
         vector_env = _jvm.java_class("org.crforge.env.VectorEnv")
         self._illegal_argument = _jvm.java_class("java.lang.IllegalArgumentException")
@@ -281,7 +313,9 @@ class VectorBattle:
             game_tables = vector_env.tables(java_folder)
             self._tables = game_tables
             self._vocabulary = vector_env.vocabulary(game_tables)
-            self._env = vector_env.ladder(game_tables, self._java_config(config), count, threads)
+            self._env = vector_env.ladder(
+                game_tables, self._java_config(config), count, threads, bool(fields)
+            )
         else:
             if config is not None:
                 raise ValueError("a synthetic vector plays no battle: it takes no LadderConfig")
@@ -336,6 +370,12 @@ class VectorBattle:
         self.rewards = _view(self._env.rewards(), np.float32).reshape(count, 2)
         self.dones = _view(self._env.dones(), np.uint8)
         self.infos = _view(self._env.infos(), np.int32).reshape(count, s.info_ints)
+        self.fields: np.ndarray | None = None
+        if fields:
+            ints = int(self.metadata["fields"]["ints"])
+            # Read-only: only the vector writes the block (a seat's entity columns are 0 on every
+            # row it is not shown, and the views made of it rely on that).
+            self.fields = _view(self._env.fields(), np.int32, readonly=True).reshape(count, ints)
         self._closed = False
 
     @staticmethod
@@ -366,6 +406,8 @@ class VectorBattle:
         deck1: Sequence[str] | Sequence[Sequence[str]],
         slots0: Sequence[int] | Sequence[Sequence[int]] | None = None,
         slots1: Sequence[int] | Sequence[Sequence[int]] | None = None,
+        setup0: SideSetup | Sequence[SideSetup | None] | None = None,
+        setup1: SideSetup | Sequence[SideSetup | None] | None = None,
     ) -> None:
         """Starts an episode in every environment.
 
@@ -379,6 +421,12 @@ class VectorBattle:
         seeds and actions alone. A bad deck or slot flags refuse the whole call (``ValueError``)
         and change nothing; a card the battle core does not take in a slot ends that environment's
         episode as a refusal fault.
+
+        ``setup0`` and ``setup1`` are each side's :class:`SideSetup` (its tower troop, king and
+        princess tower levels and card levels), one for every environment or one per environment
+        (an entry None for none); None plays the princess towers and every level as the
+        configuration gives it. A bad setup refuses the whole call too. Decks, slot flags and
+        setups stay with each environment for its autoreset episodes.
         """
         if len(seeds) != self.count:
             raise ValueError(f"{self.count} seeds are needed, got {len(seeds)}")
@@ -387,10 +435,50 @@ class VectorBattle:
         j_deck1 = jpype.JArray(jpype.JString)(self._flatten(deck1))
         j_slots0 = self._flatten_slots(slots0)
         j_slots1 = self._flatten_slots(slots1)
+        j_setup0 = self._java_setups(setup0)
+        j_setup1 = self._java_setups(setup1)
         try:
-            self._env.reset(j_seeds, j_deck0, j_deck1, j_slots0, j_slots1)
+            self._env.reset(j_seeds, j_deck0, j_deck1, j_slots0, j_slots1, j_setup0, j_setup1)
         except self._illegal_argument as e:
             raise ValueError(str(e.getMessage())) from None
+
+    def _java_setups(self, setups):
+        """One side's setup for every environment, or one per environment, as the Java array; None
+        for none. A field left None is filled from the vector's configuration."""
+        if setups is None:
+            return None
+        rows = [setups] * self.count if isinstance(setups, SideSetup) else list(setups)
+        if len(rows) != self.count:
+            raise ValueError(
+                f"side setups for every environment or one per environment: {self.count} needed, "
+                f"got {len(rows)}"
+            )
+        config = self.metadata.get("config")
+        if config is None:
+            raise ValueError("a synthetic vector plays no battle: it takes no side setup")
+        side_setup = _jvm.java_class("org.crforge.env.SideSetup")
+        princess = str(
+            _jvm.java_class("org.crforge.core.battle.unit.Standard1v1Battle").PRINCESS_TOWERS
+        )
+        out = jpype.JArray(side_setup)(self.count)
+        for i, setup in enumerate(rows):
+            if setup is None:
+                continue
+            if not isinstance(setup, SideSetup):
+                raise ValueError(f"a side setup is a SideSetup or None, got {type(setup).__name__}")
+            levels = (
+                [int(config["level"])] * self.schema.deck_size
+                if setup.card_levels is None
+                else [int(level) for level in setup.card_levels]
+            )
+            tower_level = int(config["tower_level"])
+            out[i] = side_setup(
+                princess if setup.towers is None else str(setup.towers),
+                tower_level if setup.king_level is None else int(setup.king_level),
+                tower_level if setup.tower_level is None else int(setup.tower_level),
+                jpype.JArray(jpype.JInt)(levels),
+            )
+        return out
 
     def _flatten_slots(self, slots):
         """One deck's slot flags for every environment, or one per environment, as the flat Java
@@ -782,6 +870,41 @@ class VectorBattle:
         a finished episode is replaced by the next one at the next step. Each player's avatar names
         ``LadderConfig.arena``; without it this is refused."""
         return str(self._env.replayJson(int(i)))
+
+    def start_from_replay(self, i: int, replay: str | Mapping[str, Any], tick: int) -> None:
+        """Starts battle ``i``'s episode on a replay's battle at ``tick`` (``VectorEnv
+        .startFromReplay``), as :meth:`start_from_replays` does for several."""
+        self.start_from_replays([i], [replay], [tick])
+
+    def start_from_replays(
+        self,
+        indices: Sequence[int],
+        replays: Sequence[str | Mapping[str, Any]],
+        ticks: Sequence[int],
+    ) -> None:
+        """Starts battles' episodes mid-match, each on a replay's battle at a decision's tick
+        (``VectorEnv.startFromReplays``): a state the game reached. Each battle is built from its
+        replay's setup and driven to its tick with the replay's commands, each given on its own
+        tick as a player gives it, so each seat's view at the tick is the one it would hold having
+        played them. A command given before the tick that runs after it is still in flight; none
+        given on the tick or after it is. From the tick on, the seats play it as any episode.
+
+        ``replays`` are replay documents of the tables' data version, as JSON text or parsed;
+        ``ticks`` are multiples of the decision interval before each replay's end. The starts run
+        on the vector's threads, and the battles are changed only when all succeed: a start that
+        cannot be made raises ``ValueError``, naming the battle, and changes nothing. Each battle
+        then keeps its replay's decks, slot flags and :class:`SideSetup` (towers and levels): an
+        autoreset or :meth:`reset_env` plays the same match-up from tick 0. A Ladder vector only."""
+        texts = [r if isinstance(r, str) else json.dumps(r) for r in replays]
+        unsupported = _jvm.java_class("java.lang.UnsupportedOperationException")
+        try:
+            self._env.startFromReplays(
+                jpype.JArray(jpype.JInt)([int(i) for i in indices]),
+                jpype.JArray(jpype.JString)(texts),
+                jpype.JArray(jpype.JInt)([int(t) for t in ticks]),
+            )
+        except (self._illegal_argument, unsupported) as e:
+            raise ValueError(str(e.getMessage())) from None
 
     def write_metadata(self, path: str | Path) -> None:
         """Writes the metadata export, to be kept with a run or a checkpoint."""

@@ -24,6 +24,7 @@ import org.crforge.core.battle.match.MirrorItem;
 import org.crforge.core.battle.match.VariantItem;
 import org.crforge.core.fidelity.Fidelity;
 import org.crforge.core.fidelity.FidelityStatus;
+import org.crforge.core.pathfinding.combat.HitPoints;
 
 /**
  * The commands of a Ladder battle's players, given as a player's client gives them: what a player
@@ -42,9 +43,14 @@ import org.crforge.core.fidelity.FidelityStatus;
  * in the enemy half, on the river, on a tower, off the map or on a cell the map check refuses is
  * moved to the nearest legal tile, not refused; a drop is refused only when the search finds no
  * tile ({@link Refusal#NO_TILE}). On the standard arena only a Mirror finds none, while its king
- * has no last card: the search places a Mirror as the king's last card. The play's run searches
- * again from the tile sent, against the battle as it stands then, so a tower or building that falls
- * or lands in between moves the play again.
+ * has no last card: the search places a Mirror as the king's last card. One drop off the map is not
+ * moved: a card dropped beyond the side's own back edge of the arena, along its length, before its
+ * start for side 0 and at or past its end for side 1, is dropped back over the side's hand, and the
+ * screen cancels it before its search and before the client's try. It is refused as {@link
+ * Refusal#NO_TILE} too, whatever the try would say, and its cost is not worked out. No point on the
+ * arena is cancelled so, and a point beyond the width or the enemy's edge is moved. The play's run
+ * searches again from the tile sent, against the battle as it stands then, so a tower or building
+ * that falls or lands in between moves the play again.
  *
  * <p>Before it sends a command the client tries it against the battle as it stands, and drops it,
  * with nothing changed, when that try refuses it. For a card play the try is, in order: the match's
@@ -71,6 +77,20 @@ import org.crforge.core.fidelity.FidelityStatus;
  * card while a play of the same card of its side waits, though tens of thousands are given while
  * another play of their side waits. That is refused here as {@link Refusal#CARD_PENDING}.
  *
+ * <p>An ability command names one unit. The game's own command names it by its game object id, as
+ * {@link #useAbility(int, int, String)} does; that reaches every champion, the ones an action
+ * spawns included (the Goblins hero's banner, the Barbarian Barrel hero's barbarian), which no play
+ * lists. {@link #useAbility(int, String, String)} names a unit a play of the side made by the
+ * play's name instead. A champion slot's unit, the one its button names, is {@link #championUnit}.
+ *
+ * <p>A play the client's try passes is refused as not modelled at its giving, with an {@link
+ * UnsupportedOperationException} and nothing given, when the battle already knows it would refuse
+ * the play's run, or the run of a Mirror of its side, as not modelled ({@link
+ * Standard1v1Battle#checkGiving}, the runs' own checks): a Mirror and another play of its side
+ * given in one tick, whichever is given second, and a play of an evolution slot's card while
+ * another play of it is due before its run or after a play of it was refused at its placement. So
+ * {@link #tryCard} and {@link #searchCards} refuse it too, and no later step halts on such a play.
+ *
  * <p>Only the commands given through this object are counted as promised: a command queued on the
  * battle with its run tick, as a replay's, promises nothing here.
  */
@@ -95,8 +115,11 @@ import org.crforge.core.fidelity.FidelityStatus;
             + " hero play's row and a variant card's option as the run places them, and a Mirror's"
             + " own row, which the search places as the king's last card; a Mirror whose item"
             + " repeats a listed play of its side is refused when that play's card and the king's"
-            + " last card would be sent on different tiles. Not modelled: the screen's cancel of a card"
-            + " dragged back over the hand, a gesture and no point.")
+            + " last card would be sent on different tiles. From the screen's handling, held by no"
+            + " recording, which hold only the plays sent: a card dropped beyond the side's own back"
+            + " edge of the arena, over its hand, is cancelled before the search and the try; the"
+            + " band is the game's edge margin, which no data sets, so 0, and no arena point is"
+            + " cancelled.")
 public final class PlayerCommands {
 
   /** Why a giving was refused, or {@link #NONE} for a command given. */
@@ -117,7 +140,11 @@ public final class PlayerCommands {
     CARD_PENDING,
     /** The elixir less the promised costs does not cover the cost. */
     NOT_ENOUGH_ELIXIR,
-    /** The screen's placement search finds no tile for the play: nothing is sent. */
+    /**
+     * The screen sends nothing for the drop: its placement search finds no tile for the play, or
+     * the card is dropped beyond the side's own back edge of the arena, over its hand, which the
+     * screen cancels before it searches.
+     */
     NO_TILE,
     /** No unit of the side is found for an ability command, or no champion slot follows it. */
     NO_CHAMPION,
@@ -248,9 +275,10 @@ public final class PlayerCommands {
    * Gives a play of the card in one of a side's hand slots dropped at a point, as its player does
    * now: a deck card's, a Mirror's or a variant card's. The play is sent on the tile the placement
    * search finds from the point against the battle as it stands now, and refused when it finds
-   * none. Given, it runs {@link Standard1v1Battle#PLAY_DELAY_TICKS} ticks after its stamp through
-   * the battle's play path, which searches again from the tile sent, and promises its item's cost;
-   * refused, nothing changes.
+   * none, or, first of all, when the point lies beyond the side's own back edge of the arena, where
+   * the screen cancels the drop. Given, it runs {@link Standard1v1Battle#PLAY_DELAY_TICKS} ticks
+   * after its stamp through the battle's play path, which searches again from the tile sent, and
+   * promises its item's cost; refused, nothing changes.
    *
    * @param side the playing side
    * @param slot the hand slot, 0 to 3
@@ -259,9 +287,19 @@ public final class PlayerCommands {
    * @param y the dropped point in game units
    * @param name the play's name, new to this battle: unit {@code k} is named {@code name_k}
    * @return what the giving came to, with the tile sent when given
+   * @throws UnsupportedOperationException for a giving the battle core does not model, among them a
+   *     play whose run the battle would refuse as not modelled ({@link
+   *     Standard1v1Battle#checkGiving}); nothing is given
    */
   public Giving playCard(int side, int slot, int level, int x, int y, String name) {
     checkNameNew(name);
+    if (beyondOwnEdge(side, y)) {
+      // The screen cancels the drop before its search and before the client's try: nothing is
+      // searched, set aside, promised or queued, and the cost is not yet known.
+      int givenTick = stamp(battle.getBattle().getTick());
+      return new Giving(
+          Refusal.NO_TILE, SCREEN, givenTick, givenTick + Standard1v1Battle.PLAY_DELAY_TICKS, 0);
+    }
     Tried tried = tryCard(side, slot, level, name);
     if (tried.refused() != null) {
       return tried.refused();
@@ -313,12 +351,16 @@ public final class PlayerCommands {
    * giving it: whether the screen offers it and the client's try passes. It does not run the
    * placement search, which on the standard arena finds a tile from every point but for a Mirror
    * whose king has no last card, which it refuses as {@link Refusal#NO_TILE} wherever it is
-   * dropped.
+   * dropped. Without a point it leaves out the screen's cancel of a drop beyond the side's own back
+   * edge, which no point on the arena meets: a giving on an arena point comes to what this try
+   * says, but for the search.
    *
    * @param side the playing side
    * @param slot the hand slot, 0 to 3
    * @param level the level it would be played at, counted from 1
    * @return what a giving now would come to, but for its point
+   * @throws UnsupportedOperationException for a giving the battle core does not model, as {@link
+   *     #playCard}
    */
   public Giving tryCard(int side, int slot, int level) {
     Tried tried = tryCard(side, slot, level, "a play of slot " + slot);
@@ -356,16 +398,12 @@ public final class PlayerCommands {
   }
 
   /**
-   * Gives an ability command naming a unit of the side, as its player taps the champion's button
-   * now. Given, it runs {@link Standard1v1Battle#PLAY_DELAY_TICKS} ticks after its stamp, and
-   * promises the ability's cost until then; refused, nothing changes. A unit a play of the side
-   * made is named by its name, as before; a champion the play did not make itself (the hero
-   * barbarian the hero Barbarian Barrel's roll lets out) is named by its game object id, as the
-   * player's client and a replay name every unit.
+   * Gives an ability command naming a unit a play of the side made, as its player taps the
+   * champion's button now. Given, it runs {@link Standard1v1Battle#PLAY_DELAY_TICKS} ticks after
+   * its stamp, and promises the ability's cost until then; refused, nothing changes.
    *
    * @param side the commanding side
-   * @param unit the name of the unit it names: made by a play of the side that has run, or a live
-   *     character of the side that one of its king's champion slots follows
+   * @param unit the name of the unit it names, made by a play of the side that has run
    * @param name the command's name, new to this battle
    * @return what the giving came to
    */
@@ -375,11 +413,7 @@ public final class PlayerCommands {
     if (!tried.given()) {
       return tried;
     }
-    if (playedUnit(side, unit) != null) {
-      battle.useAbility(tried.runTick(), side, unit, name);
-    } else {
-      battle.useAbility(tried.runTick(), side, namedUnit(side, unit).getId(), name);
-    }
+    battle.useAbility(tried.runTick(), side, unit, name);
     given.add(
         new Given(
             side,
@@ -398,7 +432,7 @@ public final class PlayerCommands {
    * now would, and nothing changes: nothing is queued or promised.
    *
    * @param side the commanding side
-   * @param unit the name of the unit it would name, as {@link #useAbility} takes it
+   * @param unit the name of the unit it would name, made by a play of the side that has run
    * @return what a giving now would come to
    */
   public Giving tryAbility(int side, String unit) {
@@ -406,40 +440,92 @@ public final class PlayerCommands {
   }
 
   /**
+   * Gives an ability command naming a unit by its game object id, as the game's own command names
+   * it: any live character, a champion an action spawned included (the Goblins hero's banner, the
+   * Barbarian Barrel hero's barbarian), which no play made and so no name of a play reaches. Given,
+   * it runs {@link Standard1v1Battle#PLAY_DELAY_TICKS} ticks after its stamp, as a replay's command
+   * naming the id does ({@link Standard1v1Battle#useAbility(int, int, int, String)}), and promises
+   * the ability's cost until then; refused, nothing changes.
+   *
+   * @param side the commanding side
+   * @param objectId the game object id of the unit it names
+   * @param name the command's name, new to this battle
+   * @return what the giving came to
+   */
+  public Giving useAbility(int side, int objectId, String name) {
+    checkNameNew(name);
+    Giving tried = tryAbility(side, objectId, name);
+    if (!tried.given()) {
+      return tried;
+    }
+    battle.useAbility(tried.runTick(), side, objectId, name);
+    given.add(
+        new Given(
+            side,
+            Kind.ABILITY,
+            -1,
+            name,
+            tried.runTick(),
+            battle.getBattle().getTick() + Standard1v1Battle.PROMISE_TICKS,
+            tried.cost()));
+    return tried;
+  }
+
+  /**
+   * Tries an ability command naming a unit by its game object id as {@link #useAbility(int, int,
+   * String)} does, without giving it: the same gates in the same order, nothing queued or promised.
+   *
+   * @param side the commanding side
+   * @param objectId the game object id of the unit it would name
+   * @return what a giving now would come to
+   */
+  public Giving tryAbility(int side, int objectId) {
+    return tryAbility(side, objectId, "an ability command naming the object " + objectId);
+  }
+
+  /**
    * The unit an ability command for one of a side's champion slots names now, as the player's
    * button for the slot names it: the unit of the play the slot follows (its deploy count) whose
-   * row names the champion's ability, not a clone, found among the side's plays that have run;
-   * else, for a champion the play did not make itself (the hero barbarian the hero Barbarian
-   * Barrel's roll lets out, carrying the play's deploy count), the first live character the slot
-   * follows, in the live list's order, as the battle's ability command finds a copy.
+   * row names the champion's ability, not a clone, found among the side's plays that have run.
+   *
+   * <p>A champion an action spawned is listed by no play: the Goblins hero's banner, which the last
+   * goblin's fall plants, and the Barbarian Barrel hero's barbarian, which the roll's end leaves.
+   * The slot follows it as the battle hands it over (the banner by no deploy count, the banner's
+   * own). For such a slot the unit is the live character the slot follows, the one the run's gates
+   * accept: one banner or barbarian a play. It carries no name of a play, so an ability command
+   * names it by its game object id ({@link #useAbility(int, int, String)}), as the game's own
+   * command names every unit.
    *
    * @param side the commanding side
    * @param slot the champion slot, 0 for the king's first, 1 for its second
-   * @return the unit, or null when the slot follows no play, or neither a play of the side that has
-   *     run made such a unit nor a live character the slot follows stands
+   * @return the unit, or null when the slot follows no champion, or neither a play of the side that
+   *     has run made such a unit nor a live character the slot follows stands
    */
   public CharacterEntity championUnit(int side, int slot) {
     ChampionController controller = battle.getWorld().kingTower(side).championSlot(slot + 1);
     UnitData champion = controller == null ? null : controller.getChampion();
     int index = controller == null ? -1 : controller.getDeployIndex();
-    if (champion == null || champion.ability() == null || index < 0) {
+    if (champion == null || champion.ability() == null) {
       return null;
     }
-    String ability = champion.ability().name();
-    for (Standard1v1Battle.Play play : battle.getPlays()) {
-      if (play.side() != side) {
-        continue;
-      }
-      for (CharacterEntity unit : play.units()) {
-        AbilityData data = unit.getData().ability();
-        if (unit.getDeployIndex() == index
-            && !unit.isClone()
-            && data != null
-            && data.name().equals(ability)) {
-          return unit;
+    if (index >= 0) {
+      String ability = champion.ability().name();
+      for (Standard1v1Battle.Play play : battle.getPlays()) {
+        if (play.side() != side) {
+          continue;
+        }
+        for (CharacterEntity unit : play.units()) {
+          AbilityData data = unit.getData().ability();
+          if (unit.getDeployIndex() == index
+              && !unit.isClone()
+              && data != null
+              && data.name().equals(ability)) {
+            return unit;
+          }
         }
       }
     }
+    // A champion an action spawned: no play lists it, so it is the live character the slot follows.
     for (BattleEntity entity : battle.getWorld().getHolder().entities()) {
       if (entity instanceof CharacterEntity unit && controller.follows(unit)) {
         return unit;
@@ -448,13 +534,37 @@ public final class PlayerCommands {
     return null;
   }
 
-  /** The client's try of an ability command: the run's gates, the promised costs set aside. */
+  /**
+   * The client's try of an ability command naming a unit by its play's name: one no play of the
+   * side made is refused as no champion found.
+   */
   private Giving tryAbility(int side, String unit, String name) {
+    return tryAbility(side, playedUnit(side, unit), AbilityCommand.NO_CHAMPION, name);
+  }
+
+  /**
+   * The client's try of an ability command naming a unit by its game object id: an id no live
+   * character holds is refused as the run refuses it ({@link AbilityCommand#run(BattleWorld, int,
+   * int)}), the king dead first, else no champion found.
+   */
+  private Giving tryAbility(int side, int objectId, String name) {
+    int missing =
+        HitPoints.alive(battle.getWorld().kingTower(side).getHitPoints())
+            ? AbilityCommand.NO_CHAMPION
+            : AbilityCommand.KING_GONE;
+    return tryAbility(side, liveCharacter(objectId), missing, name);
+  }
+
+  /**
+   * The client's try of an ability command: the run's gates, the promised costs set aside.
+   *
+   * @param missing the code a command naming no unit is refused with
+   */
+  private Giving tryAbility(int side, CharacterEntity named, int missing, String name) {
     int givenTick = stamp(battle.getBattle().getTick());
     int runTick = givenTick + Standard1v1Battle.PLAY_DELAY_TICKS;
-    CharacterEntity named = namedUnit(side, unit);
     if (named == null) {
-      return new Giving(Refusal.NO_CHAMPION, AbilityCommand.NO_CHAMPION, givenTick, runTick, 0);
+      return new Giving(abilityRefusal(missing), missing, givenTick, runTick, 0);
     }
     int[] promised = promisedSplit(side);
     int code = AbilityCommand.tryGates(battle.getWorld(), side, named, promised[0]);
@@ -518,6 +628,18 @@ public final class PlayerCommands {
       }
     }
     return false;
+  }
+
+  /**
+   * Whether a point a side drops a card on lies beyond the side's own back edge of the arena, along
+   * its length, where the player's screen cancels the drop: before the start of the length for side
+   * 0, at or past its end for side 1, over the side's hand. The screen would also cancel a band of
+   * the side's own back map rows as wide as the game's edge margin, the margin the map check's rows
+   * keep too; no data sets it, so it is 0 and no point on the arena is cancelled. The width and the
+   * far, enemy edge are not tested: a point off them is moved by the search.
+   */
+  private boolean beyondOwnEdge(int side, int y) {
+    return side == 0 ? y < 0 : y >= battle.getWorld().getTileMap().heightUnits();
   }
 
   /** The client's try of a play, but for its point. */
@@ -601,6 +723,10 @@ public final class PlayerCommands {
       // A Mirror whose king has no last card: the search finds no tile wherever it is dropped.
       return refused(Refusal.NO_TILE, SCREEN, givenTick, runTick, cost);
     }
+    // A play the try passes whose run, or the run of a Mirror of its side given in this tick, the
+    // battle already knows it would refuse as not modelled is refused now, with the run's own
+    // checks: nothing is promised or queued, and no later step halts on it.
+    battle.checkGiving(givenTick, side, deckIndex, name);
     return new Tried(null, deckIndex, kind, cost, searchCard, option, itemCard);
   }
 
@@ -694,38 +820,25 @@ public final class PlayerCommands {
     return Math.max(battle.getMatch().side(side).wholeElixir() - setAside, 0) >= cost;
   }
 
+  /**
+   * The live character holding a game object id, of either side, as the run of a command naming the
+   * id looks it up; null for none.
+   */
+  private CharacterEntity liveCharacter(int objectId) {
+    for (BattleEntity entity : battle.getWorld().getHolder().entities()) {
+      if (entity.getId() == objectId) {
+        return entity instanceof CharacterEntity unit ? unit : null;
+      }
+    }
+    return null;
+  }
+
   /** The unit of the side a play that has run made under a name, or null. */
   private CharacterEntity playedUnit(int side, String unit) {
     for (Standard1v1Battle.Play play : battle.getPlays()) {
       for (CharacterEntity made : play.units()) {
         if (made.name().equals(unit) && made.side() == side) {
           return made;
-        }
-      }
-    }
-    return null;
-  }
-
-  /**
-   * The unit an ability command names: the unit a play of the side made under the name, else a live
-   * character of the side under the name that one of its king's champion slots follows; null for
-   * none.
-   */
-  private CharacterEntity namedUnit(int side, String unit) {
-    CharacterEntity played = playedUnit(side, unit);
-    if (played != null) {
-      return played;
-    }
-    TowerEntity king = battle.getWorld().kingTower(side);
-    for (BattleEntity entity : battle.getWorld().getHolder().entities()) {
-      if (entity instanceof CharacterEntity live
-          && live.side() == side
-          && live.name().equals(unit)) {
-        for (int n = 1; n <= 2; n++) {
-          ChampionController slot = king.championSlot(n);
-          if (slot != null && slot.follows(live)) {
-            return live;
-          }
         }
       }
     }

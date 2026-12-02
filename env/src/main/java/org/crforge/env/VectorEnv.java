@@ -22,6 +22,7 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -35,6 +36,7 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.function.Supplier;
 import org.crforge.core.battle.data.GameTables;
+import org.crforge.core.battle.replay.ScenarioPlan;
 import org.crforge.core.battle.replay.ScenarioWriter;
 import org.crforge.core.battle.unit.Standard1v1Battle;
 
@@ -53,7 +55,9 @@ import org.crforge.core.battle.unit.Standard1v1Battle;
  *   <li>{@link #rewards()}: {@code count x 2} 32-bit floats;
  *   <li>{@link #dones()}: {@code count} bytes, 1 for an environment whose episode ended in the last
  *       step (or reset);
- *   <li>{@link #infos()}: {@code count x} {@link Schema#INFO_INTS} 32-bit integers.
+ *   <li>{@link #infos()}: {@code count x} {@link Schema#INFO_INTS} 32-bit integers;
+ *   <li>{@link #fields()}: {@code count x} {@link Fields#INTS} 32-bit integers, the field export
+ *       ({@link Fields}), for a vector made to export its fields; none otherwise.
  * </ul>
  *
  * <p>An episode that ends is reported with its terminal observation and {@code done} set; the next
@@ -93,6 +97,10 @@ public final class VectorEnv implements AutoCloseable {
   private final ByteBuffer rewards;
   private final ByteBuffer dones;
   private final ByteBuffer infos;
+
+  /** The field export, or null for a vector that exports no fields. */
+  private final ByteBuffer fields;
+
   private final IntBuffer actionInts;
   private final IntBuffer infoInts;
   private final SplittableRandom[] seeds;
@@ -104,6 +112,11 @@ public final class VectorEnv implements AutoCloseable {
   private final List<List<String>> deck1s = new ArrayList<>();
   private final List<int[]> slots0s = new ArrayList<>();
   private final List<int[]> slots1s = new ArrayList<>();
+
+  /** Each environment's side setups, side 0's and side 1's, null for a side given none. */
+  private final List<SideSetup> setup0s = new ArrayList<>();
+
+  private final List<SideSetup> setup1s = new ArrayList<>();
   private final EnvFault[] faults;
   private final boolean[] broken;
 
@@ -133,7 +146,7 @@ public final class VectorEnv implements AutoCloseable {
    * @param threads threads the environments are stepped on, 1 for the caller's own
    */
   public VectorEnv(Supplier<BattleEnv> factory, int count, int threads) {
-    this(factory, count, threads, null, null);
+    this(factory, count, threads, null, null, false);
   }
 
   private VectorEnv(
@@ -141,7 +154,8 @@ public final class VectorEnv implements AutoCloseable {
       int count,
       int threads,
       Vocabulary vocabulary,
-      EnvConfig config) {
+      EnvConfig config,
+      boolean exportFields) {
     if (count < 1) {
       throw new IllegalArgumentException("a vector of at least one environment, got " + count);
     }
@@ -167,6 +181,8 @@ public final class VectorEnv implements AutoCloseable {
     rewards = direct(count * 2L * 4);
     dones = direct(count);
     infos = direct(count * (long) Schema.INFO_INTS * 4);
+    // Opt in: a vector that exports no fields holds no block and binds none.
+    fields = exportFields ? direct(count * (long) Fields.INTS * 4) : null;
     actionInts = actions.asIntBuffer();
     infoInts = infos.asIntBuffer();
     envs = new BattleEnv[count];
@@ -184,6 +200,8 @@ public final class VectorEnv implements AutoCloseable {
       deck1s.add(List.of());
       slots0s.add(new int[Schema.DECK_SIZE]);
       slots1s.add(new int[Schema.DECK_SIZE]);
+      setup0s.add(null);
+      setup1s.add(null);
     }
   }
 
@@ -213,7 +231,22 @@ public final class VectorEnv implements AutoCloseable {
    * @param threads threads the battles are stepped on
    */
   public static VectorEnv ladder(Path folder, EnvConfig config, int count, int threads) {
-    return ladder(tables(folder), config, count, threads);
+    return ladder(tables(folder), config, count, threads, false);
+  }
+
+  /**
+   * A vector of Ladder battles on the tables of a folder, loaded once per process, exporting their
+   * fields or not.
+   *
+   * @param folder a data version's tables folder, as the build makes it
+   * @param config how the battles are played
+   * @param count how many battles
+   * @param threads threads the battles are stepped on
+   * @param fields whether the battles export their fields ({@link #fields()})
+   */
+  public static VectorEnv ladder(
+      Path folder, EnvConfig config, int count, int threads, boolean fields) {
+    return ladder(tables(folder), config, count, threads, fields);
   }
 
   /**
@@ -225,9 +258,30 @@ public final class VectorEnv implements AutoCloseable {
    * @param threads threads the battles are stepped on
    */
   public static VectorEnv ladder(GameTables tables, EnvConfig config, int count, int threads) {
+    return ladder(tables, config, count, threads, false);
+  }
+
+  /**
+   * A vector of Ladder battles on a data version's tables, exporting their fields or not.
+   *
+   * @param tables the game tables
+   * @param config how the battles are played
+   * @param count how many battles
+   * @param threads threads the battles are stepped on
+   * @param fields whether the battles export their fields ({@link #fields()}): each environment's
+   *     block written beside its observations at every decision; without it no block is made and
+   *     nothing is written
+   */
+  public static VectorEnv ladder(
+      GameTables tables, EnvConfig config, int count, int threads, boolean fields) {
     Vocabulary vocabulary = vocabulary(tables);
     return new VectorEnv(
-        () -> new LadderEnv(tables, vocabulary, config), count, threads, vocabulary, config);
+        () -> new LadderEnv(tables, vocabulary, config),
+        count,
+        threads,
+        vocabulary,
+        config,
+        fields);
   }
 
   /**
@@ -287,6 +341,15 @@ public final class VectorEnv implements AutoCloseable {
 
   public ByteBuffer infos() {
     return infos;
+  }
+
+  /**
+   * The field export ({@link Fields}): each environment's block of {@link Fields#INTS} integers,
+   * written with its observations at every decision, a fork's or a replay's start included, and
+   * zero while its observations are cleared; or null for a vector that exports no fields.
+   */
+  public ByteBuffer fields() {
+    return fields;
   }
 
   /** Whether a finished environment is reset by the next step; on by default. */
@@ -444,6 +507,33 @@ public final class VectorEnv implements AutoCloseable {
    * @param slots1 side 1's slot flags, as {@code slots0}
    */
   public void reset(int[] seeds, String[] deck0, String[] deck1, int[] slots0, int[] slots1) {
+    reset(seeds, deck0, deck1, slots0, slots1, null, null);
+  }
+
+  /**
+   * Starts an episode in every environment, each side with its own setup: its tower troop and the
+   * levels of its towers and deck cards ({@link SideSetup}). Every deck, its slot flags and its
+   * setup are checked before any environment is touched: a bad one refuses the whole call and
+   * changes nothing. A side given no setup plays {@link SideSetup#standard}. An autoreset episode
+   * keeps its environment's decks, slot flags and setups.
+   *
+   * @param seeds one seed per environment
+   * @param deck0 side 0's decks, environment after environment, {@link Schema#DECK_SIZE} names each
+   * @param deck1 side 1's decks, environment after environment
+   * @param slots0 side 0's slot flags, environment after environment, one per card; null for none
+   * @param slots1 side 1's slot flags, as {@code slots0}
+   * @param setups0 side 0's setup in each environment, an entry null for none; null for none in
+   *     every environment
+   * @param setups1 side 1's setups, as {@code setups0}
+   */
+  public void reset(
+      int[] seeds,
+      String[] deck0,
+      String[] deck1,
+      int[] slots0,
+      int[] slots1,
+      SideSetup[] setups0,
+      SideSetup[] setups1) {
     int count = envs.length;
     if (seeds.length != count) {
       throw new IllegalArgumentException(count + " seeds are needed, got " + seeds.length);
@@ -463,6 +553,12 @@ public final class VectorEnv implements AutoCloseable {
                 + slots.length);
       }
     }
+    for (SideSetup[] setups : new SideSetup[][] {setups0, setups1}) {
+      if (setups != null && setups.length != count) {
+        throw new IllegalArgumentException(
+            "each side's setups are " + count + ", one per environment, got " + setups.length);
+      }
+    }
     List<List<String>> decks0 = new ArrayList<>();
     List<List<String>> decks1 = new ArrayList<>();
     List<int[]> flags0 = new ArrayList<>();
@@ -476,6 +572,8 @@ public final class VectorEnv implements AutoCloseable {
       int[] f1 = slots1 == null ? new int[Schema.DECK_SIZE] : Arrays.copyOfRange(slots1, from, to);
       checkDeck(i, 0, d0, f0);
       checkDeck(i, 1, d1, f1);
+      checkSetup(i, 0, d0, setups0 == null ? null : setups0[i]);
+      checkSetup(i, 1, d1, setups1 == null ? null : setups1[i]);
       decks0.add(List.copyOf(d0));
       decks1.add(List.copyOf(d1));
       flags0.add(f0);
@@ -487,10 +585,21 @@ public final class VectorEnv implements AutoCloseable {
       deck1s.set(i, decks1.get(i));
       slots0s.set(i, flags0.get(i));
       slots1s.set(i, flags1.get(i));
+      setup0s.set(i, setups0 == null ? null : setups0[i]);
+      setup1s.set(i, setups1 == null ? null : setups1[i]);
     }
     run(i -> resetEnv(i, seeds[i], false));
     countFaults();
     started = true;
+  }
+
+  private void checkSetup(int index, int side, List<String> deck, SideSetup setup) {
+    try {
+      envs[index].checkSetup(deck, setup);
+    } catch (IllegalArgumentException e) {
+      throw new IllegalArgumentException(
+          "environment " + index + ", side " + side + ": " + e.getMessage(), e);
+    }
   }
 
   private void checkDeck(int index, int side, List<String> deck, int[] slots) {
@@ -503,8 +612,8 @@ public final class VectorEnv implements AutoCloseable {
   }
 
   /**
-   * Resets one environment to a seed, keeping its decks and slot flags; its own sequence restarts
-   * from it.
+   * Resets one environment to a seed, keeping its decks, slot flags and setups; its own sequence
+   * restarts from it.
    *
    * @param index the environment
    * @param seed the seed
@@ -530,7 +639,9 @@ public final class VectorEnv implements AutoCloseable {
           deck0s.get(index),
           deck1s.get(index),
           slots0s.get(index).clone(),
-          slots1s.get(index).clone());
+          slots1s.get(index).clone(),
+          setup0s.get(index),
+          setup1s.get(index));
     } catch (RuntimeException | AssertionError | StackOverflowError e) {
       fail(index, e);
     }
@@ -588,6 +699,17 @@ public final class VectorEnv implements AutoCloseable {
             .slice(i * Schema.INFO_INTS * 4, Schema.INFO_INTS * 4)
             .order(ByteOrder.nativeOrder())
             .asIntBuffer());
+    if (fields != null) {
+      env.bindFields(fieldsOf(i));
+    }
+  }
+
+  /** An environment's block of the field export; the vector must export its fields. */
+  private IntBuffer fieldsOf(int i) {
+    return fields
+        .slice(i * Fields.INTS * 4, Fields.INTS * 4)
+        .order(ByteOrder.nativeOrder())
+        .asIntBuffer();
   }
 
   /**
@@ -707,19 +829,6 @@ public final class VectorEnv implements AutoCloseable {
             thrown[r] = e;
             return;
           }
-          IntBuffer o =
-              observations
-                  .slice(target * 2 * Schema.SEAT_INTS * 4, 2 * Schema.SEAT_INTS * 4)
-                  .order(ByteOrder.nativeOrder())
-                  .asIntBuffer();
-          ByteBuffer m = masks.slice(target * 2 * Schema.ACTIONS, 2 * Schema.ACTIONS);
-          FloatBuffer w =
-              rewards.slice(target * 8, 8).order(ByteOrder.nativeOrder()).asFloatBuffer();
-          IntBuffer i =
-              infos
-                  .slice(target * Schema.INFO_INTS * 4, Schema.INFO_INTS * 4)
-                  .order(ByteOrder.nativeOrder())
-                  .asIntBuffer();
           if (shuffles != null) {
             SplittableRandom deal = new SplittableRandom(shuffles[r]);
             try {
@@ -736,7 +845,7 @@ public final class VectorEnv implements AutoCloseable {
           if (seeds != null) {
             fork.reseed(new SplittableRandom(seeds[r]).nextInt());
           }
-          fork.moveTo(o, m, w, i);
+          moveInto(fork, target);
           envs[target] = fork;
         });
     for (RuntimeException e : thrown) {
@@ -754,7 +863,148 @@ public final class VectorEnv implements AutoCloseable {
       deck1s.set(target, source.deck1s.get(sourceIndex));
       slots0s.set(target, source.slots0s.get(sourceIndex).clone());
       slots1s.set(target, source.slots1s.get(sourceIndex).clone());
+      setup0s.set(target, source.setup0s.get(sourceIndex));
+      setup1s.set(target, source.setup1s.get(sourceIndex));
       dones.put(target, (byte) 0);
+    }
+    started = true;
+  }
+
+  /**
+   * Moves a Ladder environment's last written results into an environment's share of the buffers,
+   * with its fields written there when this vector exports them.
+   */
+  private void moveInto(LadderEnv env, int target) {
+    IntBuffer o =
+        observations
+            .slice(target * 2 * Schema.SEAT_INTS * 4, 2 * Schema.SEAT_INTS * 4)
+            .order(ByteOrder.nativeOrder())
+            .asIntBuffer();
+    ByteBuffer m = masks.slice(target * 2 * Schema.ACTIONS, 2 * Schema.ACTIONS);
+    FloatBuffer w = rewards.slice(target * 8, 8).order(ByteOrder.nativeOrder()).asFloatBuffer();
+    IntBuffer i =
+        infos
+            .slice(target * Schema.INFO_INTS * 4, Schema.INFO_INTS * 4)
+            .order(ByteOrder.nativeOrder())
+            .asIntBuffer();
+    env.moveTo(o, m, w, i, fields == null ? null : fieldsOf(target));
+  }
+
+  /**
+   * Starts an environment's episode on a replay's battle at a decision's tick, as {@link
+   * #startFromReplays} does for several.
+   *
+   * @param index the environment
+   * @param replay the replay's JSON text, of the tables' data version
+   * @param tick the start tick, a multiple of {@link EnvConfig#decisionTicks}, before the replay's
+   *     end
+   */
+  public void startFromReplay(int index, String replay, int tick) {
+    startFromReplays(new int[] {index}, new String[] {replay}, new int[] {tick});
+  }
+
+  /**
+   * Starts environments' episodes on replays' battles, each at a decision's tick: a mid-match start
+   * that is a state the game reached. Each battle is built from its replay's setup (seed, towers,
+   * decks with their levels and slot flags, players' data) and driven to its tick as the replay
+   * labeller drives it: each of the replay's commands given on its given tick through the player's
+   * commands, so each seat's view at the tick (its ids, the cards and elixir it has seen of the
+   * enemy, the plays it has waiting) is the one a seat that had played those commands holds. A
+   * command given before the tick that runs after it is still in flight; none given on the tick or
+   * after it is given. From the tick on the episode is the seats', stepped as any.
+   *
+   * <p>Every start is driven apart from the vector, on its threads, and the environments are
+   * changed only when all succeed: a start that is refused refuses the call and changes nothing.
+   * Each environment then keeps its replay's decks, slot flags and setups ({@link SideSetup}: the
+   * replay's tower troop and levels): an autoreset or {@link #resetEnv} starts a fresh episode of
+   * the same match-up from tick 0.
+   *
+   * @param indices the environments, each at most once
+   * @param replays each environment's replay, JSON text of the tables' data version
+   * @param ticks each environment's start tick, a multiple of {@link EnvConfig#decisionTicks},
+   *     before its replay's end
+   * @throws IllegalArgumentException for a vector that plays no battles, an environment out of
+   *     range or given twice, an unreadable replay, or a start tick that is no decision's or at
+   *     which the replay's battle is over or ended, naming the environment
+   * @throws UnsupportedOperationException for a replay the battle core does not read, a command it
+   *     does not model before the tick, or a command queued as the replay states it still waiting
+   *     at the tick, naming the environment
+   */
+  public void startFromReplays(int[] indices, String[] replays, int[] ticks) {
+    if (vocabulary == null) {
+      throw new IllegalArgumentException("a vector of no battles starts none on a replay");
+    }
+    if (replays.length != indices.length || ticks.length != indices.length) {
+      throw new IllegalArgumentException(
+          "a replay and a start tick for each of the " + indices.length + " environments");
+    }
+    Set<Integer> seen = new HashSet<>();
+    for (int index : indices) {
+      if (index < 0 || index >= envs.length) {
+        throw new IllegalArgumentException("no environment " + index + " in " + envs.length);
+      }
+      if (!seen.add(index)) {
+        throw new IllegalArgumentException("environment " + index + " is given twice");
+      }
+      if (!(envs[index] instanceof LadderEnv)) {
+        throw new IllegalArgumentException("environment " + index + " plays no Ladder battle");
+      }
+    }
+    GameTables tables = ((LadderEnv) envs[indices[0]]).tables();
+    ReplayLabeller labeller = ReplayLabeller.forConfig(tables, vocabulary, config);
+    ReplayLabeller.Start[] starts = new ReplayLabeller.Start[indices.length];
+    List<List<SideSetup>> setups = new ArrayList<>(Collections.nCopies(indices.length, null));
+    RuntimeException[] thrown = new RuntimeException[indices.length];
+    run(
+        indices.length,
+        r -> {
+          try {
+            ReplayLabeller.Start start = labeller.start(JSON.readTree(replays[r]), ticks[r]);
+            LadderEnv env = start.env();
+            ScenarioPlan plan = start.plan();
+            List<SideSetup> sides = env.setupsOf(plan);
+            for (int side = 0; side < 2; side++) {
+              env.checkDeck(plan.decks().get(side), plan.slotFlags().get(side));
+              env.checkSetup(plan.decks().get(side), sides.get(side));
+            }
+            starts[r] = start;
+            setups.set(r, sides);
+          } catch (IOException e) {
+            thrown[r] = new IllegalArgumentException("an unreadable replay: " + e.getMessage(), e);
+          } catch (RuntimeException e) {
+            thrown[r] = e;
+          }
+        });
+    for (int r = 0; r < indices.length; r++) {
+      RuntimeException e = thrown[r];
+      if (e instanceof UnsupportedOperationException) {
+        throw new UnsupportedOperationException(
+            "environment " + indices[r] + ": " + e.getMessage(), e);
+      }
+      if (e != null) {
+        throw new IllegalArgumentException("environment " + indices[r] + ": " + e.getMessage(), e);
+      }
+    }
+    for (int r = 0; r < indices.length; r++) {
+      int index = indices[r];
+      LadderEnv env = starts[r].env();
+      ScenarioPlan plan = starts[r].plan();
+      moveInto(env, index);
+      envs[index] = env;
+      broken[index] = false;
+      faults[index] = null;
+      uncounted[index] = false;
+      episodeSeeds[index] = plan.seed();
+      if (seeds[index] == null) {
+        seeds[index] = new SplittableRandom(plan.seed());
+      }
+      deck0s.set(index, List.copyOf(plan.decks().get(0)));
+      deck1s.set(index, List.copyOf(plan.decks().get(1)));
+      slots0s.set(index, plan.slotFlags().get(0).clone());
+      slots1s.set(index, plan.slotFlags().get(1).clone());
+      setup0s.set(index, setups.get(r).get(0));
+      setup1s.set(index, setups.get(r).get(1));
+      dones.put(index, (byte) 0);
     }
     started = true;
   }
@@ -1004,9 +1254,10 @@ public final class VectorEnv implements AutoCloseable {
 
   /**
    * The vector's metadata as JSON, to be kept with every run: the schema's version, sizes, field
-   * names and codes, the configuration, for Ladder battles the vocabulary with its data version,
-   * content sha and hash ({@link Vocabulary#toJson()}), and the range autoreset seeds are drawn
-   * from ({@code autoreset_seeds}, {@code min} and {@code max} included, as set now).
+   * names and codes, the field registry ({@link Fields#toNode(Vocabulary)}, as {@code fields}), the
+   * configuration, for Ladder battles the vocabulary with its data version, content sha and hash
+   * ({@link Vocabulary#toJson()}), and the range autoreset seeds are drawn from ({@code
+   * autoreset_seeds}, {@code min} and {@code max} included, as set now).
    */
   public String metadataJson() {
     ObjectNode root = metadataNode(config, vocabulary);
@@ -1061,6 +1312,10 @@ public final class VectorEnv implements AutoCloseable {
     list(schema, "play_flag_names", Schema.playFlagNames());
     ObjectNode scales = schema.putObject("scales");
     new TreeMap<>(Schema.scales()).forEach(scales::put);
+    // The field registry, versioned apart from the schema: what the field export holds, its tags
+    // and units, and the row facts of the vocabulary's tables. Published whether the vector
+    // exports its fields or not, so the metadata of a run does not depend on it.
+    root.set("fields", Fields.toNode(vocabulary));
     if (config != null) {
       // The mask rule stands apart from the schema and the configuration: a model trained under
       // one rule reads the same observations and actions under the other.
@@ -1116,7 +1371,7 @@ public final class VectorEnv implements AutoCloseable {
     try {
       return JSON.writeValueAsString(
           writer.write(
-              writer.plan(battle, ladder.config().level(), ladder.arenas()),
+              writer.plan(battle, ladder.deckLevels(), ladder.arenas()),
               battle.getBattle().getTick()));
     } catch (IOException e) {
       throw new UncheckedIOException(e);

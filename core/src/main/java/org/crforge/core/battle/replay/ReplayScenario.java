@@ -22,6 +22,7 @@ import org.crforge.core.battle.data.BattleRecords;
 import org.crforge.core.battle.data.GameRow;
 import org.crforge.core.battle.data.GameTable;
 import org.crforge.core.battle.data.GameTables;
+import org.crforge.core.battle.data.GameVersions;
 import org.crforge.core.battle.match.EvolutionItem;
 import org.crforge.core.battle.match.LadderMatch;
 import org.crforge.core.battle.match.MatchSide;
@@ -102,9 +103,9 @@ public final class ReplayScenario {
   /**
    * The tower selections the simulator builds, by support card: the princess towers, the cannoneer
    * towers, the Dagger Duchess's towers and the Royal Chef's towers, each placed from the card's
-   * spawn group.
+   * spawn group. A Ladder environment's side setup names one of these too.
    */
-  static final Set<String> BUILT_TOWER_SELECTIONS =
+  public static final Set<String> BUILT_TOWER_SELECTIONS =
       Set.of("King_PrincessTowers", "King_CannonTowers", "King_KnifeTowers", "King_ChefTowers");
 
   /** What the simulator does not model of each other tower selection, by support card. */
@@ -121,11 +122,22 @@ public final class ReplayScenario {
   private static final int EXP_LEVEL = 1;
 
   /**
-   * The level a side's king row is created at, counted from 1: the summoner level of the avatar's
-   * exp level, which for {@link #EXP_LEVEL} is the first. It does not depend on the side's tower
-   * selection or its level index.
+   * The level a side's king row is created at, counted from 1, in a replay read by 14.593.1's
+   * fields, which give no king level: the summoner level of the avatar's exp level, which for
+   * {@link #EXP_LEVEL} is the first. It does not depend on the side's tower selection or its level
+   * index.
    */
   static final int KING_LEVEL = 1;
+
+  /**
+   * The level a side's king row is created at in a generated case, which leaves the players' king
+   * levels out: the game reads the missing king level as 0 and creates the king one step below its
+   * rarity's first level, on client 16.402.17 as on 16.635.1, whatever the avatar's exp level, the
+   * tower selection or its level index. The king's hit points and hits there are the first level's
+   * (the king's scaling adds nothing below one step), so only a change of the king's level shows
+   * it: a level-up brings such a king to its first level, its hit points unchanged.
+   */
+  static final int GENERATED_KING_LEVEL = 0;
 
   /** The table of the game modes. */
   static final String GAME_MODES = "game_modes";
@@ -136,6 +148,10 @@ public final class ReplayScenario {
    */
   static final Map<String, String> LADDER_HEADER =
       Map.of("gmt", "1", "lvlcap", "0", "trail", "170000000");
+
+  /** The Path of Legends header: game mode type 13, level cap 16, trail -1. */
+  private static final Map<String, String> PATH_OF_LEGENDS_HEADER =
+      Map.of("gmt", "13", "lvlcap", "16", "trail", "-1");
 
   /**
    * The game modes other than Ladder whose battles the Ladder match plays, by row name, each with
@@ -149,9 +165,15 @@ public final class ReplayScenario {
    * the recordings a level cap of 11 brings the princess towers and, under Tournament, the kings
    * down to level 11, and game mode type 1 with trail 170000000 brings a Tournament king down to
    * level 11.
+   *
+   * <p>Ranked1v1_NewArena2, Path of Legends on the new arena from the season of 2026-11-03: its row
+   * differs from Ranked1v1_NewArena's in the fixed arena only, whose look the battle does not read,
+   * and its replays write the same Path of Legends header. It is pinned to the same values.
    */
   private static final Map<String, Map<String, String>> PLAYED_AS_LADDER =
-      Map.of("Ranked1v1_NewArena", Map.of("gmt", "13", "lvlcap", "16", "trail", "-1"));
+      Map.of(
+          "Ranked1v1_NewArena", PATH_OF_LEGENDS_HEADER,
+          "Ranked1v1_NewArena2", PATH_OF_LEGENDS_HEADER);
 
   /**
    * The game mode columns a mode played as Ladder may set differently from the Ladder row: its
@@ -164,6 +186,9 @@ public final class ReplayScenario {
 
   /** The game mode column of the card level adjustment. */
   private static final String CARD_LEVEL_ADJUSTMENT = "CardLevelAdjustment";
+
+  /** The client 17 replay's root field summarizing each player's input (inputSummary). */
+  private static final String INPUT_SUMMARY = "input_summary";
 
   /**
    * The card level adjustment of a friendly battle and a challenge. Under it the game sets the
@@ -238,12 +263,32 @@ public final class ReplayScenario {
    * a draft, a pick and predefined decks); the icon, the text id and whether trophies are shown,
    * which are presentation; and whether it is a challenge mode, which is matchmaking. The game
    * reads tps only to ask whether it is 0, so 2 plays as Ladder's 1.
+   *
+   * <p>Showdown_Friendly, the classic 1v1 battle of an event: its battles are written under an
+   * event with game mode type {@value ReplayFormat#EVENT_GAME_MODE_TYPE}, level cap 0 and tps 0.
+   * Its row differs from the Ladder row in the card level adjustment, {@value #FRIENDLY}, and in
+   * columns the battle reads nothing of: the icon, the three text ids and whether trophies are
+   * shown, which are presentation; and whether it is a challenge mode, which is matchmaking. Its
+   * deck selection is the Ladder row's. A tps of 0 is the one value the game tells apart: with it
+   * the players' scores stay as they are when the battle ends, where any other value changes them
+   * by the result. No rule of the battle reads a score, so the recorded battles play the same step
+   * for step at tps 0, 1 and 2.
    */
   private static final Map<String, EventMode> PLAYED_UNDER_AN_EVENT =
       Map.of(
           "Challenge_AllCards_EventDeck_NoSet",
           new EventMode(
-              "2", Set.of(DECK_SELECTION, "Icon", "TID", "ShowTrophies", "ValidChallengeMode")));
+              "2", Set.of(DECK_SELECTION, "Icon", "TID", "ShowTrophies", "ValidChallengeMode")),
+          "Showdown_Friendly",
+          new EventMode(
+              "0",
+              Set.of(
+                  "ClanWarDescription",
+                  "DescriptionTID",
+                  "Icon",
+                  "TID",
+                  "ShowTrophies",
+                  "ValidChallengeMode")));
 
   /**
    * How a Ladder battle's event block is read: the game reads an event's category and settings only
@@ -390,10 +435,10 @@ public final class ReplayScenario {
   private int friendlyLevel;
 
   /**
-   * The rows of the evolutions excluded from the battle, by name, which the players' data lists in
-   * a format that reads them ({@link ReplayFormat#excludedEvolutions}); else empty.
+   * Each side's evolutions excluded from the battle, by row name in the order its player's data
+   * lists them, in a format that reads them ({@link ReplayFormat#excludedEvolutions}); else empty.
    */
-  private final Set<String> excludedEvolutions = new TreeSet<>();
+  private final List<List<String>> excludedEvolutions = new ArrayList<>();
 
   /** The refusals a survey has met, or null outside a survey, when a refusal is thrown. */
   private List<Refusal> refusals;
@@ -493,13 +538,15 @@ public final class ReplayScenario {
         "$",
         with(
             format.rootPins().keySet(),
-            "rndSeed",
-            "time",
-            "endTick",
-            "battle",
-            "cmd",
-            "evt",
-            ReplayCapture.FIELD));
+            with(
+                format.inputSummary() ? List.of(INPUT_SUMMARY) : List.of(),
+                "rndSeed",
+                "time",
+                "endTick",
+                "battle",
+                "cmd",
+                "evt",
+                ReplayCapture.FIELD)));
     JsonNode battle = required(scenario, "battle");
     onlyFields(
         battle,
@@ -572,7 +619,6 @@ public final class ReplayScenario {
         levels.add(
             level(friendlyLevel > 0 ? tournamentLevelIndex(card) : deckLevelIndex(entry), card));
         slots.add(slotFlags(entry, "battle.deck" + side + ".sp[" + slots.size() + "]"));
-        excludedEvolution(card, slots.get(slots.size() - 1), side);
         onlyFields(entry, "battle.deck" + side + ".sp", with(format.cardCarried(), "d", "l", "el"));
       }
       decks.add(names);
@@ -625,6 +671,9 @@ public final class ReplayScenario {
     }
     if (accounts.get(0)[0] == accounts.get(1)[0] && accounts.get(0)[1] == accounts.get(1)[1]) {
       refuse("two sides of one account, whose commands name no side", "battle.avatarN.accountID");
+    }
+    if (format.inputSummary()) {
+      inputSummary(scenario, accounts);
     }
     List<ScenarioPlan.Play> plays = new ArrayList<>();
     List<ScenarioPlan.Ability> abilities = new ArrayList<>();
@@ -697,8 +746,10 @@ public final class ReplayScenario {
             + " against the item the simulator builds as the play runs, and as the scenario is"
             + " read for a card outside the evolution slot: the evolution field 2 for a hero"
             + " slot's card, else 0, no count, and a plain play's cost the card row's ManaCost. A"
-            + " Mirror's: its deck index field as above, its slot flags, evolution, option, count"
-            + " and cosmetic fields 0, and its level field (the Mirror's plus the level offset)"
+            + " Mirror's: its deck index and slot flags fields as above, its option and"
+            + " cosmetic fields 0, its evolution and count fields as any card's of its slot"
+            + " (in the evolution slot its count plus 1, in the hero slot the evolution field 2),"
+            + " and its level field (the Mirror's plus the level offset)"
             + " and cost (the Mirror's plus the repeated card's) against the Mirror item the"
             + " simulator builds as the play runs. A variant card's: its deck index and level"
             + " fields as above, its slot flags, evolution, count and cosmetic fields 0, its"
@@ -723,7 +774,10 @@ public final class ReplayScenario {
         playerDataChoices,
         plays,
         abilities,
-        minimum);
+        minimum,
+        excludedEvolutions.isEmpty()
+            ? ScenarioPlan.NONE_EXCLUDED
+            : List.copyOf(excludedEvolutions));
   }
 
   /**
@@ -849,11 +903,26 @@ public final class ReplayScenario {
       onlyFields(
           entry,
           field,
-          format.excludedEvolutions()
-              ? with(format.playerData(), ReplayFormat.EXCLUDED_EVOLUTIONS_FIELD)
-              : format.playerData().toArray(String[]::new));
+          with(
+              format.optionalPlayerPins().keySet(),
+              format.excludedEvolutions()
+                  ? with(format.playerData(), ReplayFormat.EXCLUDED_EVOLUTIONS_FIELD)
+                  : format.playerData().toArray(String[]::new)));
+      format
+          .optionalPlayerPins()
+          .forEach(
+              (name, expected) -> {
+                if (entry.has(name)) pin(entry, name, expected, field + "." + name);
+              });
       if (format.excludedEvolutions()) {
-        excludedEvolutions(entry, field);
+        excludedEvolutions.add(excludedEvolutions(entry, field));
+      }
+      // The competitive league is carried, never looked up: only its shape is checked.
+      JsonNode league = entry.get(ReplayFormat.COMPETITIVE_LEAGUE_FIELD);
+      if (league != null && !league.isInt()) {
+        refuse(
+            "a competitive league reference that is not a signed data id",
+            field + "." + ReplayFormat.COMPETITIVE_LEAGUE_FIELD);
       }
       JsonNode level = required(entry, ReplayFormat.KING_LEVEL_FIELD);
       if (!level.isInt() || level.asInt() < 1 || level.asInt() > levelCount) {
@@ -876,13 +945,21 @@ public final class ReplayScenario {
         "battle.hbd[i]." + ReplayFormat.KING_LEVEL_FIELD,
         "consumed: the side's king level, counted from 1, 1 to the Common rarity's LevelCount: the"
             + " level its king row is created at");
+    if (format.playerData().contains(ReplayFormat.COMPETITIVE_LEAGUE_FIELD)) {
+      mapping.put(
+          "battle.hbd[i]." + ReplayFormat.COMPETITIVE_LEAGUE_FIELD,
+          "carried: the player's competitive league, a signed data id of a competitive leagues"
+              + " row (labels, rank and icons), profile presentation; it may be negative and sets"
+              + " no card or tower level");
+    }
     if (format.excludedEvolutions()) {
       mapping.put(
           "battle.hbd[i]." + ReplayFormat.EXCLUDED_EVOLUTIONS_FIELD,
-          "consumed: the evolutions excluded from the battle, each a data id; a replay is refused"
-              + " when one is an evolved row of a card in an evolution slot of either side, whose"
-              + " plays the game's client builds unevolved and the battle core would build evolved;"
-              + " otherwise no play reads it");
+          "consumed: the evolutions excluded from the battle, each a data id of a row the tables"
+              + " hold, carried per side into the match (ScenarioPlan.excludedEvolutions): an"
+              + " evolved Mirror repeats a card whose evolved row its side lists as the card"
+              + " itself, as a Mirror that is not evolved repeats it; no other play reads it, a"
+              + " card's own plays in an evolution slot, the Mirror's included, among them");
     }
     return choices;
   }
@@ -892,22 +969,26 @@ public final class ReplayScenario {
    * ReplayFormat#EXCLUDED_EVOLUTIONS_FIELD}), when it lists any: each a data id of a row the tables
    * hold.
    *
-   * <p>The game's client reads the list in every game mode. Only a play's item reads it in a Ladder
-   * match: a play the player's client would build evolved is built unevolved when its card's
-   * evolved row is listed for the side. The list also narrows the cards a draft or pick mode deals,
-   * which a Ladder match does not run. The battle core builds a play's item without the list, so a
-   * replay is refused where the list could change an item ({@link #excludedEvolution}); elsewhere
-   * the list leaves the battle as it is.
+   * <p>The game's client reads the list in every game mode. Only a Mirror's item reads it in a
+   * Ladder match: an evolved Mirror repeats the last card in its evolved form unless that evolved
+   * row is listed for the Mirror's side, and then repeats the card itself, as a Mirror that is not
+   * evolved does. The list also narrows the cards a draft or pick mode deals, which a Ladder match
+   * does not run. A card's own plays are built as its evolution slot's count gives them whatever
+   * the list says, the Mirror's own too: the replays of client 16.635.1 list the Mirror's evolved
+   * row, and an evolved Mirror is still built evolved.
+   *
+   * @return the rows listed, by name in the order given; empty when the entry lists none
    */
-  private void excludedEvolutions(JsonNode entry, String field) {
+  private List<String> excludedEvolutions(JsonNode entry, String field) {
     JsonNode listed = entry.get(ReplayFormat.EXCLUDED_EVOLUTIONS_FIELD);
+    List<String> rows = new ArrayList<>();
     if (listed == null) {
-      return;
+      return rows;
     }
     String where = field + "." + ReplayFormat.EXCLUDED_EVOLUTIONS_FIELD;
     if (!listed.isArray()) {
       refuse("excluded evolutions that are not a list of data ids", where + "=" + listed);
-      return;
+      return rows;
     }
     for (JsonNode id : listed) {
       Optional<GameRow> row = id.isInt() ? find(id.asInt()) : Optional.empty();
@@ -915,37 +996,9 @@ public final class ReplayScenario {
         refuse("an excluded evolution of no row the tables hold", where + "=" + listed);
         continue;
       }
-      excludedEvolutions.add(row.get().name());
+      rows.add(row.get().name());
     }
-  }
-
-  /**
-   * Refuses a deck card in the evolution slot whose evolved rows ({@code EvolvedSpells}) include an
-   * excluded evolution of either side: the game's client builds such a card's evolved play
-   * unevolved, and the battle core builds a play's item without the list. A card outside the
-   * evolution slot is never built evolved, and is read as it is.
-   *
-   * @param card the deck card's row
-   * @param slotFlags the deck card's slot flags
-   * @param side the deck's side
-   */
-  private void excludedEvolution(GameRow card, int slotFlags, int side) {
-    if (excludedEvolutions.isEmpty() || (slotFlags & MatchSide.EVOLUTION_SLOT) == 0) {
-      return;
-    }
-    JsonNode listed = card.value("EvolvedSpells");
-    List<String> evolved =
-        listed != null && listed.isArray()
-            ? card.strings("EvolvedSpells")
-            : List.of(card.string("EvolvedSpells"));
-    for (String name : evolved) {
-      if (excludedEvolutions.contains(name)) {
-        refuse(
-            "an evolution excluded from the battle in an evolution slot, whose plays the battle"
-                + " core would build evolved",
-            "battle.deck" + side + ".sp: " + card.name() + " (" + name + ")");
-      }
-    }
+    return rows;
   }
 
   /**
@@ -1000,7 +1053,7 @@ public final class ReplayScenario {
             + " or a mode played as it: "
             + String.join(", ", PLAYED_AS_LADDER.keySet())
             + ", each pinning gmt, lvlcap and trail to its own values, or under an event "
-            + String.join(", ", PLAYED_UNDER_AN_EVENT.keySet())
+            + String.join(", ", new TreeSet<>(PLAYED_UNDER_AN_EVENT.keySet()))
             + ", each pinning tps to its own value");
     if (mode.name().equals(LadderMatch.GAME_MODE)) {
       return LADDER_HEADER;
@@ -1205,8 +1258,10 @@ public final class ReplayScenario {
    * level index counted from 0 on the card's rarity's first level.
    *
    * <p>The rows in the princess slots stand at the level index plus the support rarity's
-   * RelativeLevel plus 1, as a Common row. The king row stands at the avatar's level, {@link
-   * #KING_LEVEL}, whatever the selection and its level index are.
+   * RelativeLevel plus 1, as a Common row. The king row stands at the side's king level from its
+   * player data where the format gives one, else in a generated case at {@link
+   * #GENERATED_KING_LEVEL}, one below its first level, and in a replay read by 14.593.1's fields at
+   * the avatar's level, {@link #KING_LEVEL}, whatever the selection and its level index are.
    *
    * @return the side's towers
    */
@@ -1266,9 +1321,13 @@ public final class ReplayScenario {
             + " princess slots' rows at the index plus the support rarity's RelativeLevel plus 1"
             + (format.ladderEvents() ? ", or at the card level minimum when below it" : "")
             + "; the king row does not use it");
-    // The king row stands at the avatar's level, or where the format gives one, at the side's own
-    // king level from its player data.
-    int kingLevel = kingLevels.isEmpty() ? KING_LEVEL : kingLevels.get(side);
+    // The king row stands at the side's own king level from its player data where the format gives
+    // one; a generated case leaves it out and stands the king one below its first level; a replay
+    // read by 14.593.1's fields stands it at the avatar's level.
+    int kingLevel =
+        !kingLevels.isEmpty()
+            ? kingLevels.get(side)
+            : shape == ScenarioShape.GENERATED ? GENERATED_KING_LEVEL : KING_LEVEL;
     if (friendlyLevel > 0) {
       // Under the Friendly adjustment the game puts the king and the towers at one level of its
       // own, whatever the replay's.
@@ -1288,9 +1347,11 @@ public final class ReplayScenario {
    */
   private int[] avatar(JsonNode avatar, int side, List<String> arenas) {
     String field = "battle.avatar" + side;
-    // The king tower is created at the summoner level of the avatar's exp level; only the first
-    // exp level, whose king level is KING_LEVEL, has a production input.
-    // A format whose king level is in the player data has no exp level pinned.
+    // In a replay read by 14.593.1's fields the king tower is created at the summoner level of the
+    // avatar's exp level; only the first exp level, whose king level is KING_LEVEL, has a
+    // production input. A generated case's king does not follow the exp level
+    // (GENERATED_KING_LEVEL). A format whose king level is in the player data has no exp level
+    // pinned.
     format.avatarPins().forEach((name, value) -> pin(avatar, name, value));
     arenas.add(arena(required(avatar, "arena").asInt(), field + ".arena"));
     onlyFields(
@@ -1341,7 +1402,17 @@ public final class ReplayScenario {
     String field = "cmd[" + index + "]";
     JsonNode body = required(command, "c");
     onlyFields(command, field, "ct", "c");
-    onlyFields(body, field + ".c", "t", "t2", "idHi", "idLo", "px", "py", "sid", "sel");
+    if (GameVersions.CLIENT_17_456_DATA.contains(tables.version())) {
+      onlyFields(body, field + ".c", "t", "t2", "idHi", "idLo", "px", "py", "sid", "sel", "drag");
+      // 17.456 command 153 writes this optional input-style flag, but its battle
+      // executor does not read it. It does not change a card's play: the game played 200 of its
+      // 17.456.261206 replays to the same trace with every drag turned.
+      if (body.has("drag") && !body.get("drag").isBoolean()) {
+        throw new IllegalArgumentException(field + ".c.drag must be a boolean");
+      }
+    } else {
+      onlyFields(body, field + ".c", "t", "t2", "idHi", "idLo", "px", "py", "sid", "sel");
+    }
     pin(body, "sid", "-1");
     int side = side(body, field, accounts);
     JsonNode item = required(body, "sel");
@@ -1525,11 +1596,15 @@ public final class ReplayScenario {
    * names the card it repeats, and {@code pd} carries the Mirror's own deck index, its level field
    * plus the level offset and its cost plus the repeated card's. The repeated card, the level field
    * and the cost depend on the battle, so they are checked as the play runs ({@link
-   * #checkMirrorItem}); the parts the deck decides are checked here: the deck index, no slot flags,
-   * and no evolution, option, count or cosmetic field.
+   * #checkMirrorItem}); the parts the deck decides are checked here: the deck index, the slot
+   * flags, and no option or cosmetic field. A Mirror in no slot carries no evolution or count
+   * field; one in the evolution slot carries its count plus 1 and is evolved or not, as any
+   * evolution slot card's play, which the run checks; one in the hero slot carries the hero form
+   * field and no count, as any hero slot card's play.
    *
    * <p>A Mirror item that names no repeated card, as one with nothing to repeat would be, and a
-   * Mirror in a deck's evolution or hero slot are in no reference, and are refused.
+   * Mirror in a slot that is both the evolution and the hero slot are in no reference, and are
+   * refused.
    */
   private ScenarioPlan.Play mirrorPlay(
       JsonNode body,
@@ -1542,9 +1617,10 @@ public final class ReplayScenario {
       int slots,
       int packed) {
     String field = "cmd[" + index + "]";
-    if (slots != 0) {
+    if (slots == (MatchSide.EVOLUTION_SLOT | MatchSide.HERO_SLOT)) {
       throw new UnsupportedScenarioException(
-          "a Mirror in a deck's evolution or hero slot, whose item no reference holds",
+          "a Mirror in a slot that is both the evolution and the hero slot, whose item no"
+              + " reference holds",
           "battle.deck" + side + ".sp[" + deckIndex + "].el=" + slots);
     }
     JsonNode repeats = item.get("fs");
@@ -1554,12 +1630,21 @@ public final class ReplayScenario {
           field + ".c.sel");
     }
     GameRow repeated = row(repeats.asInt(), field + ".c.sel.fs");
-    if ((packed & ITEM_FIELD_MASK) != 0
+    int packedField = packed & ITEM_FIELD_MASK;
+    int packedCount = (packed >>> ITEM_COUNT_SHIFT) & ITEM_COUNT_MASK;
+    // An evolution slot's Mirror carries its count plus 1 and is evolved or not, which the run
+    // checks; a hero slot's carries the hero form field and no count, as any hero slot card's
+    // play; any other Mirror carries neither.
+    boolean fieldAllowed =
+        (slots & MatchSide.EVOLUTION_SLOT) != 0
+            ? (packedField == 0 || packedField == EvolutionItem.EVOLVED) && packedCount >= 1
+            : packedField == ((slots & MatchSide.HERO_SLOT) != 0 ? EvolutionItem.HERO : 0)
+                && packedCount == 0;
+    if (!fieldAllowed
         || ((packed >>> ITEM_OPTION_SHIFT) & ITEM_OPTION_MASK) != 0
-        || ((packed >>> ITEM_COUNT_SHIFT) & ITEM_COUNT_MASK) != 0
         || (((packed >>> ITEM_COSMETIC_SHIFT) & ITEM_COSMETIC_MASK) != 0
             && !format.cosmeticCarried())
-        || ((packed >>> ITEM_FLAGS_SHIFT) & ITEM_FLAGS_MASK) != 0
+        || ((packed >>> ITEM_FLAGS_SHIFT) & ITEM_FLAGS_MASK) != slots
         || ((packed >>> ITEM_INDEX_SHIFT) & ITEM_INDEX_MASK) != deckIndex + 1) {
       throw new UnsupportedScenarioException(
           "a play whose packed item is not one its deck card can carry",
@@ -1702,8 +1787,10 @@ public final class ReplayScenario {
   /**
    * Checks a Mirror play's item against the Mirror item the simulator built as the play ran: the
    * card it repeats ({@code fs}) must be the one the simulator's Mirror repeats, and the packed
-   * item's level field, deck index and cost the built item's. The simulator builds the item from
-   * its side's last card, so a play given with another item is one it does not model.
+   * item's level field, deck index and cost the built item's, and so must its evolution field and
+   * count field (the count plus 1 for a Mirror in the evolution slot, else 0). The simulator builds
+   * the item from its side's last card and count, so a play given with another item is one it does
+   * not model.
    *
    * @param play the Mirror play as the scenario gives it
    * @param built the Mirror item the simulator built as the play ran, or null if it built none
@@ -1728,14 +1815,22 @@ public final class ReplayScenario {
               + "), where the simulator "
               + (repeated == null ? "has nothing to repeat" : "repeats " + repeated));
     }
+    // The slot flags were checked as the scenario was read; the count field holds an evolution
+    // slot's count plus 1, as the client packs it.
+    int slotFlags = (play.item() >>> ITEM_FLAGS_SHIFT) & ITEM_FLAGS_MASK;
+    int count = (slotFlags & MatchSide.EVOLUTION_SLOT) != 0 ? built.count() + 1 : 0;
     // The parts the deck decides are as given, checked as the scenario was read.
     int fromDeck =
         play.item()
-            & ~((ITEM_LEVEL_MASK << ITEM_LEVEL_SHIFT)
+            & ~(ITEM_FIELD_MASK
+                | (ITEM_COUNT_MASK << ITEM_COUNT_SHIFT)
+                | (ITEM_LEVEL_MASK << ITEM_LEVEL_SHIFT)
                 | (ITEM_INDEX_MASK << ITEM_INDEX_SHIFT)
                 | (-1 << ITEM_COST_SHIFT));
     int expected =
         fromDeck
+            | (built.field() & ITEM_FIELD_MASK)
+            | ((count & ITEM_COUNT_MASK) << ITEM_COUNT_SHIFT)
             | ((built.levelField() & ITEM_LEVEL_MASK) << ITEM_LEVEL_SHIFT)
             | (((built.index() + 1) & ITEM_INDEX_MASK) << ITEM_INDEX_SHIFT)
             | (built.cost() << ITEM_COST_SHIFT);
@@ -1890,40 +1985,33 @@ public final class ReplayScenario {
     return row;
   }
 
-  /**
-   * The row a data id names, for presenting a scenario: its table's id times a million plus the
-   * row's index.
-   *
-   * @param id the data id
-   * @return the row, or empty when the tables hold no such row
-   */
+  /** The row a replay data ID names, including retained and hashed location IDs. */
   public Optional<GameRow> find(int id) {
     String tableId = Integer.toString(id / IDS_PER_TABLE);
-    int index = id % IDS_PER_TABLE;
     for (String name : tables.tableNames()) {
       GameTable table = tables.table(name);
-      if (table.id().equals(tableId)) {
-        return table.rows().stream().filter(row -> row.index() == index).findFirst();
+      if (table.id().equals(tableId) || name.equals("locations")) {
+        Optional<GameRow> found =
+            table.rows().stream().filter(row -> ReplayDataIds.of(table, row) == id).findFirst();
+        if (found.isPresent()) {
+          return found;
+        }
       }
     }
     return Optional.empty();
   }
 
-  /** The row of a data id: its table's id times a million plus the row's index. */
+  /** The row of an identifier carried by a replay. */
   private GameRow row(int id, String field) {
+    Optional<GameRow> found = find(id);
+    if (found.isPresent()) {
+      return found.get();
+    }
     String tableId = Integer.toString(id / IDS_PER_TABLE);
-    int index = id % IDS_PER_TABLE;
     for (String name : tables.tableNames()) {
-      GameTable table = tables.table(name);
-      if (!table.id().equals(tableId)) {
-        continue;
+      if (tables.table(name).id().equals(tableId)) {
+        throw new IllegalArgumentException(field + "=" + id + " names no row of " + name);
       }
-      for (GameRow row : table.rows()) {
-        if (row.index() == index) {
-          return row;
-        }
-      }
-      throw new IllegalArgumentException(field + "=" + id + " names no row of " + name);
     }
     throw new UnsupportedScenarioException(
         "a row of table " + tableId + ", which the game tables do not hold", field + "=" + id);
@@ -1989,14 +2077,71 @@ public final class ReplayScenario {
   }
 
   /** Accepts only the value the mapping was established on. */
+  /**
+   * Reads the client 17 input summary, when the replay carries one: a list with at most one entry
+   * per side, each naming the side's account ({@code idHi}, {@code idLo}) and, optionally, whether
+   * the player dragged a card during the battle ({@code had_any_drags}). Generated battles carry it
+   * empty, the game's replays one entry per player (one entry only in 32 of 19,505 replays of
+   * 17.456.261206). It is the client's account of how a player gave input, not a command, so the
+   * battle takes nothing from it: the game played 200 of those replays to the same trace with the
+   * list emptied, and with every entry's {@code had_any_drags} turned and the two entries swapped.
+   * Any other shape or field is refused.
+   *
+   * @param scenario the replay
+   * @param accounts each side's account, high and low word
+   */
+  private void inputSummary(JsonNode scenario, List<int[]> accounts) {
+    JsonNode summary = scenario.get(INPUT_SUMMARY);
+    if (summary == null) {
+      return;
+    }
+    if (!summary.isArray()) {
+      refuse("an input summary that is not a list", INPUT_SUMMARY + "=" + summary);
+      return;
+    }
+    boolean[] named = new boolean[2];
+    for (int i = 0; i < summary.size(); i++) {
+      String field = INPUT_SUMMARY + "[" + i + "]";
+      JsonNode entry = summary.get(i);
+      if (!entry.isObject() || !entry.has("idHi") || !entry.has("idLo")) {
+        refuse("an input summary entry that names no account", field + "=" + entry);
+        continue;
+      }
+      onlyFields(entry, field, "idHi", "idLo", "had_any_drags");
+      if (entry.has("had_any_drags") && !entry.get("had_any_drags").isBoolean()) {
+        refuse(
+            "an input summary entry whose had_any_drags is no boolean", field + ".had_any_drags");
+      }
+      int side;
+      try {
+        side = side(entry, field, accounts);
+      } catch (IllegalArgumentException e) {
+        refuse("an input summary entry naming neither side's account", field);
+        continue;
+      }
+      if (named[side]) {
+        refuse("two input summary entries of one side", field);
+      }
+      named[side] = true;
+    }
+    mapping.put(
+        INPUT_SUMMARY,
+        "carried: each player's account and had_any_drags, at most one entry per side; how the"
+            + " player gave input, no battle input");
+  }
+
   private void pin(JsonNode node, String field, String expected) {
+    pin(node, field, expected, field);
+  }
+
+  private void pin(JsonNode node, String field, String expected, String where) {
     JsonNode value = required(node, field);
     if (!value.toString().equals(expected)) {
       refuse(
-          "a value of " + field + " other than " + expected + ", which has no production input",
-          field + "=" + value);
+          "a value of " + where + " other than " + expected + ", which has no production input",
+          where + "=" + value);
     }
-    mapping.put(field, "pinned: " + expected);
+    mapping.put(where, "pinned: " + expected);
   }
 
   /**

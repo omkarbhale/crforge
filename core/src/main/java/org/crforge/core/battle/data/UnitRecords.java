@@ -55,8 +55,9 @@ final class UnitRecords extends RowReader {
    * The columns of a unit the battle does not model, whatever it does: a unit whose row sets one is
    * refused as it is created. A shield's push as it breaks, hiding before the first hit, a buff at
    * a share of its hit points, a dash's contact damage, fixed distance, area effect and closing
-   * action, a limit on the elixir a collector makes, and a spawner's launches. The action a
-   * completed charge runs is refused apart, unless it is of a class whose run is established.
+   * action, the action client 17 runs as a jump over the water lands, a limit on the elixir a
+   * collector makes, and a spawner's launches. The action a completed charge runs is refused apart,
+   * unless it is of a class whose run is established.
    */
   private static final List<String> UNMODELLED_UNIT_COLUMNS =
       List.of(
@@ -67,6 +68,7 @@ final class UnitRecords extends RowReader {
           "DashDistance",
           "AreaEffectOnDash",
           "OnAfterDashAction",
+          "OnAfterJumpAction",
           "ManaGenerateLimit",
           "SpawnProjectile");
 
@@ -346,6 +348,10 @@ final class UnitRecords extends RowReader {
           "OutOfChargesTID",
           "Stats",
           "StatsTags",
+          // Client 17 also counts non-champion activations when this is set.
+          // This updates per-card activation counts and reported statistics only.
+          // It changes reported statistics, not the activation's battle effects.
+          "CountsAsAbilityActivation",
           // How the ability button shows its charges.
           "HideChargesTextField",
           "KeepIconEvenWhenOutOfCharges",
@@ -417,10 +423,9 @@ final class UnitRecords extends RowReader {
   /**
    * The fields of an attack sequence entry that only show something: its effects, the stats its
    * card's info shows, the hit speed its animation shows, carried unread as before, classified by
-   * what they name, and DisableAttackAnimationFrameMatching, whose only reader is the unit's
-   * animation. CustomOnKillDeathEffectOverride names an effect (the tables' schema types it
-   * LogicEffectData, as DamageEffect), by its name the death effect a kill by the entry's hit shows
-   * in place of the victim's own, as a buff's DeathEffectOverride does.
+   * what they name, DisableAttackAnimationFrameMatching, whose only reader is the unit's animation,
+   * and CustomOnKillDeathEffectOverride, an effect whose only reader collects the files the battle
+   * preloads.
    */
   private static final Set<String> PRESENTATION_SEQUENCE_ENTRY_FIELDS =
       Set.of(
@@ -943,8 +948,10 @@ final class UnitRecords extends RowReader {
     // loader's defaults, which keep the row's BuffOnDamage and BuffOnDamageTime.
     // The buff is resolved as the drain applies it, as the row's BuffOnDamage is.
     String buff = row.textField(column, element, "CustomBuffOnDamage");
+    // An entry that leaves its Damage out reads -1, the loader's default, and its hit deals the
+    // row's own damage.
     return new AttackSequence.Entry(
-        row.intField(column, element, "Damage", 0),
+        row.intField(column, element, "Damage", AttackSequence.Entry.ROW_DAMAGE),
         projectile.isEmpty() ? null : records.projectile(projectile),
         row.intField(column, element, "VariableDamageTime", 0),
         row.intField(column, element, "HitSpeedMultiplier", 100),

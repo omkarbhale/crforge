@@ -28,6 +28,7 @@ import org.crforge.core.battle.action.ActionHolder;
 import org.crforge.core.battle.action.BattleAction;
 import org.crforge.core.battle.data.GameRow;
 import org.crforge.core.battle.data.GameTables;
+import org.crforge.core.battle.data.GameVersions;
 import org.crforge.core.battle.deploy.CardPlacement;
 import org.crforge.core.battle.deploy.DeployCard;
 import org.crforge.core.battle.deploy.InitialDelay;
@@ -142,7 +143,8 @@ public class Standard1v1Battle {
    *
    * @param spawnGroup the spawn group's row name, whose objects are the towers in creation order,
    *     each a row of the characters or buildings and a routing cell on the bottom side
-   * @param kingLevel the level the group's king row is created at, counted from 1
+   * @param kingLevel the level the group's king row is created at, counted from 1, or 0 for one
+   *     step below its rarity's first level, where a generated case's king stands
    * @param level the level the group's other rows are created at, counted from 1
    */
   public record Towers(String spawnGroup, int kingLevel, int level) {}
@@ -211,6 +213,7 @@ public class Standard1v1Battle {
     this.world = new BattleWorld(tileMap);
     world.load(tables);
     this.battle = new Battle(world.getHolder(), BattleMode.ENDLESS);
+    TowerEntity[] kings = new TowerEntity[2];
     for (int side : new int[] {WorldEntity.SIDE_BOTTOM, WorldEntity.SIDE_TOP}) {
       Towers towers = sides.get(side);
       List<SpawnObject> objects = spawnObjects(tables.table(SPAWN_GROUPS).row(towers.spawnGroup()));
@@ -229,10 +232,36 @@ public class Standard1v1Battle {
           tower.holdFire();
         }
         battle.getHolder().add(tower);
+        if (data.king()) {
+          kings[side] = tower;
+        }
       }
+    }
+    for (int side = 0; side < sides.size(); side++) {
+      scheduleSupportAction(tables, sides.get(side).spawnGroup(), kings[side]);
     }
     // The setup places the towers straight into the live list, so they stand from the first tick.
     battle.getHolder().cleanup();
+  }
+
+  /**
+   * Client 17 moved the Chef's cooking action onto its support card. Battle startup queues that
+   * card's SummonerAction on its side's king after placing the group's towers. This 1v1 setup
+   * identifies the support card by its unique SpawnGroup.
+   */
+  private void scheduleSupportAction(GameTables tables, String spawnGroup, TowerEntity king) {
+    List<GameRow> cards =
+        tables.table("support_cards").rows().stream()
+            .filter(card -> card.string("SpawnGroup").equals(spawnGroup))
+            .toList();
+    if (cards.stream().noneMatch(card -> !card.string("SummonerAction").isEmpty())) {
+      return;
+    }
+    checkArgument(cards.size() == 1, () -> "ambiguous support card for " + spawnGroup);
+    checkArgument(king != null, () -> "support card has no king for " + spawnGroup);
+    var action =
+        world.getActions().build(cards.getFirst().string("SummonerAction"), world.binding(king));
+    king.actionHolder().schedule(action, ActionHolder.OWN_DELAY, false, king.actionHolder());
   }
 
   /**
@@ -579,13 +608,41 @@ public class Standard1v1Battle {
       int playerWord1,
       int[] slots0,
       int[] slots1) {
+    return startLadderMatch(
+        deck0, deck1, playerWord0, playerWord1, slots0, slots1, List.of(List.of(), List.of()));
+  }
+
+  /**
+   * Plays the battle as a Ladder match whose decks mark their evolution and hero slots and whose
+   * players' data list the evolutions excluded from the battle: an evolved Mirror repeats a card
+   * whose evolved row its side lists as the card itself ({@link LadderMatch#excludedEvolutions}).
+   *
+   * @param deck0 side 0's deck, by card row name
+   * @param deck1 side 1's deck, by card row name
+   * @param playerWord0 side 0's word, added to its shuffle's draw
+   * @param playerWord1 side 1's word, added to its shuffle's draw
+   * @param slots0 side 0's slot flags, by deck index
+   * @param slots1 side 1's slot flags, by deck index
+   * @param excludedEvolutions each side's evolutions excluded from the battle, by row name
+   * @return the match
+   * @see #startLadderMatch(List, List, int, int, int[], int[])
+   */
+  public LadderMatch startLadderMatch(
+      List<String> deck0,
+      List<String> deck1,
+      int playerWord0,
+      int playerWord1,
+      int[] slots0,
+      int[] slots1,
+      List<List<String>> excludedEvolutions) {
     LadderMatch ladder =
         new LadderMatch(
             world,
             world.getRecords(),
             List.of(deck0, deck1),
             new int[] {playerWord0, playerWord1},
-            List.of(slots0, slots1));
+            List.of(slots0, slots1),
+            excludedEvolutions);
     battle.setMode(ladder);
     world.setKingVisit(ladder::kingVisit);
     this.match = ladder;
@@ -1038,6 +1095,12 @@ public class Standard1v1Battle {
     int side = queued.side();
     Play refusedSource = mirrorSource(queued, name);
     int deckIndex = match.deckIndex(side, card);
+    // A Mirror in the evolution slot counts its plays as any evolution slot card does, so its item
+    // is refused where theirs is.
+    if ((match.side(side).slotFlags(deckIndex) & MatchSide.EVOLUTION_SLOT) != 0) {
+      checkNoneDue(queued.given(), target.getTick(), side, card, name);
+      checkCountKnown(side, deckIndex, card, name);
+    }
     MirrorItem item =
         refusedSource == null
             ? match.mirrorItem(side, deckIndex, level)
@@ -1046,6 +1109,7 @@ public class Standard1v1Battle {
     // nothing.
     int code = match.gate(side, deckIndex, item.cost(), target.getTick());
     if (code != 0) {
+      match.mirrorRefused(side, item);
       plays.add(
           new Play(name, side, x, y, target.getTick(), null, List.of(), code, item, null, null));
       return;
@@ -1053,6 +1117,7 @@ public class Standard1v1Battle {
     // With nothing to repeat the search is handed the king's last card, finds none and answers no
     // position.
     if (item.repeats() == null) {
+      match.mirrorRefused(side, item);
       CardPlacement.Result refused =
           new CardPlacement.Result(CardPlacement.NO_POSITION, 0, 0, null, 0, List.of());
       plays.add(
@@ -1100,9 +1165,10 @@ public class Standard1v1Battle {
    * more later, so the item is built from the last card as the Mirror runs. A listed play the match
    * refused at its run is not, and the item repeats it: its card and the evolution field it
    * carried. Refused: a Mirror given in the tick of another play of its side, whose promise is
-   * still staged, which no recording holds; one given within two ticks of the tick a refused play's
-   * promise is dropped, which is not traced to the tick; one whose listed play is a Mirror's, or a
-   * variant card's the match refused, which no reference holds.
+   * still staged, which no recording holds, and which {@link PlayerCommands} refuses at the giving
+   * of whichever of the two comes second ({@link #checkGiving}); one given within two ticks of the
+   * tick a refused play's promise is dropped, which is not traced to the tick; one whose listed
+   * play is a Mirror's, or a variant card's the match refused, which no reference holds.
    *
    * @return the listed play the match refused at its run, which the item repeats, or null for an
    *     item built from the last card
@@ -1118,11 +1184,8 @@ public class Standard1v1Battle {
         continue;
       }
       int otherGiven = other.given();
-      if (otherGiven >= given) {
-        throw new UnsupportedOperationException(
-            name
-                + ": a Mirror given in the tick of another play of its side, which the player's"
-                + " client does not list until the next step, is not modelled");
+      if (givenInMirrorsTick(queued, other)) {
+        throw new UnsupportedOperationException(name + MIRROR_IN_TICK);
       }
       // Given the tick before the Mirror or earlier, so run one tick or more before the Mirror's
       // run.
@@ -1169,6 +1232,85 @@ public class Standard1v1Battle {
               + " modelled");
     }
     return lastRun;
+  }
+
+  /** Why a Mirror's run refuses a play of its side given in its tick ({@link #mirrorSource}). */
+  private static final String MIRROR_IN_TICK =
+      ": a Mirror given in the tick of another play of its side, which the player's client does"
+          + " not list until the next step, is not modelled";
+
+  /**
+   * Whether another play of a Mirror's side was given in the Mirror's tick, before or after it, and
+   * runs no later than it: a play the player's client does not list yet as it builds the Mirror's
+   * item, at a moment not modelled, so the Mirror's run refuses it ({@link #mirrorSource}). The
+   * giving refuses it the same way ({@link #checkGiving}).
+   *
+   * @param mirror the Mirror's play
+   * @param other another play
+   */
+  private static boolean givenInMirrorsTick(QueuedPlay mirror, QueuedPlay other) {
+    return other != mirror
+        && other.side() == mirror.side()
+        && other.tick() <= mirror.tick()
+        && other.given() >= mirror.given();
+  }
+
+  /**
+   * Refuses, as not modelled, a play of a side's hand card that its player's client gives now
+   * stamped with a given tick, when the battle already knows that it would refuse the play's run,
+   * or the run of a Mirror of its side, as not modelled: the same checks those runs make, made with
+   * the play's own ticks, so a player's command that would halt a later step is refused before
+   * anything is given. Each is settled at the giving, as nothing that can be given after it changes
+   * it before the run:
+   *
+   * <ul>
+   *   <li>a Mirror given in the tick of another play of its side, or another play given in the tick
+   *       of a Mirror of its side ({@link #givenInMirrorsTick}): a play given later runs after the
+   *       Mirror;
+   *   <li>a play of an evolution slot's card, the Mirror's included, while another play of it is
+   *       due between the giving and the run ({@link #checkNoneDue}), or after a play of it was
+   *       refused at its placement ({@link #checkCountKnown}): only a play of the card due before
+   *       the run moves either, and none is given after this one to run before it.
+   * </ul>
+   *
+   * <p>The runs keep their own checks. A play queued on the battle with its run tick, as a
+   * replay's, is not checked here.
+   *
+   * @param given the tick the play would be stamped with
+   * @param side the playing side
+   * @param deckIndex the deck index of the hand's card played
+   * @param name the play's name, for the message
+   * @throws UnsupportedOperationException for a play whose run the battle would refuse as not
+   *     modelled
+   */
+  void checkGiving(int given, int side, int deckIndex, String name) {
+    checkState(match != null, () -> name + ": a player's play is given in a match");
+    MatchCard card = match.side(side).deck().get(deckIndex);
+    PlayKind kind =
+        card.mirror() ? PlayKind.MIRROR : card.variant() != null ? PlayKind.VARIANT : PlayKind.CARD;
+    int tick = given + PLAY_DELAY_TICKS;
+    QueuedPlay giving = new QueuedPlay(given, tick, side, card.name(), kind, name);
+    for (QueuedPlay other : queuedPlays) {
+      if (kind == PlayKind.MIRROR && givenInMirrorsTick(giving, other)) {
+        throw new UnsupportedOperationException(name + MIRROR_IN_TICK);
+      }
+      if (other.kind() == PlayKind.MIRROR && givenInMirrorsTick(other, giving)) {
+        throw new UnsupportedOperationException(
+            name
+                + ": a play given in the tick of the Mirror's play "
+                + other.name()
+                + " of its side, which that Mirror's run refuses, is not modelled: the player's"
+                + " client does not list a play until the next step");
+      }
+    }
+    // The card's deck index as the runs look it up, by its name: an evolution slot's card has one
+    // copy in the deck. A variant card is in no evolution slot: the match refuses one there.
+    int runIndex = match.deckIndex(side, card.name());
+    if (kind != PlayKind.VARIANT
+        && (match.side(side).slotFlags(runIndex) & MatchSide.EVOLUTION_SLOT) != 0) {
+      checkNoneDue(given, tick, side, card.name(), name);
+      checkCountKnown(side, runIndex, card.name(), name);
+    }
   }
 
   /** The play run under the given name. */
@@ -1620,7 +1762,8 @@ public class Standard1v1Battle {
   /**
    * Refuses a play of an evolution slot's card after a play of it that passed the gates was refused
    * at its placement, which no recorded battle holds: whether the player's client counted that play
-   * in the count it builds this item from is not established.
+   * in the count it builds this item from is not established. A player's play given through {@link
+   * PlayerCommands} is refused so at its giving ({@link #checkGiving}).
    */
   private void checkCountKnown(int side, int deckIndex, String card, String name) {
     if (match.side(side).evolutionCountUnknown(deckIndex)) {
@@ -1636,7 +1779,8 @@ public class Standard1v1Battle {
   /**
    * Refuses a play of an evolution slot's card while another play of the same card of its side is
    * due in the ticks between the play's giving and its run: the player's client builds the item
-   * from the count before that play runs, the item here from the count after.
+   * from the count before that play runs, the item here from the count after. A player's play given
+   * through {@link PlayerCommands} is refused so at its giving ({@link #checkGiving}).
    *
    * @param given the tick the play was given on
    * @param tick the tick the play runs on
@@ -1687,7 +1831,8 @@ public class Standard1v1Battle {
             side,
             maskEntities(target),
             SYMMETRICAL_DEPLOY_SNAP,
-            LANE_BASED_DEPLOY_SEQUENCE);
+            LANE_BASED_DEPLOY_SEQUENCE,
+            GameVersions.CLIENT_17_456_DATA.contains(world.getRecords().tables().version()));
     // In a match, the units carry the king's count of card plays before this one.
     int deployIndex = match != null ? match.side(side).getDeployCounter() : -1;
     // The cast id the play stamps on everything it makes: that same count in a match, else a cast
@@ -1867,7 +2012,8 @@ public class Standard1v1Battle {
         side,
         maskEntities(battle),
         SYMMETRICAL_DEPLOY_SNAP,
-        LANE_BASED_DEPLOY_SEQUENCE);
+        LANE_BASED_DEPLOY_SEQUENCE,
+        GameVersions.CLIENT_17_456_DATA.contains(world.getRecords().tables().version()));
   }
 
   /**
