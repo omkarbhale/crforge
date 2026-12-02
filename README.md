@@ -167,7 +167,7 @@ gradlew.bat :desktop:run -Pcrforge.assetSource=cdn --args="--plugin C:\crforge-p
 
 In PowerShell, run it as `.\gradlew.bat` and quote the property, which PowerShell would otherwise split at its dot: `.\gradlew.bat :desktop:run "-Pcrforge.assetSource=cdn" --args="--plugin C:\crforge-plugins\renderer.jar"`.
 
-The first run downloads Gradle and the game's files (`cdn` is the opt-in to fetch them from the game's asset CDN) and builds the game tables in `%USERPROFILE%\.crforge`, which takes a while; later runs start at once. To watch the example replay with the plugin, add `--replay` and the replay's full path inside the same quotes: `--args="--plugin C:\crforge-plugins\renderer.jar --replay C:\crforge\examples\replays\ladder.json"` for a clone in `C:\crforge`.
+The first run downloads Gradle and the game's files (`cdn` is the opt-in to fetch them from the game's asset CDN) and builds the game tables in `%USERPROFILE%\.crforge`, which takes a while; later runs start at once. To watch the example replay with the plugin, add `--replay` and the replay's full path inside the same quotes: `--args="--plugin C:\crforge-plugins\renderer.jar --replay C:\crforge\examples\17.456.261206\battles\scripted_ladder\scenario.json"` for a clone in `C:\crforge`.
 
 ## Modules
 

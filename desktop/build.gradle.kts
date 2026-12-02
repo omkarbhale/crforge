@@ -109,7 +109,13 @@ tasks.register<JavaExec>("visualizerGolden") {
         "crforge.gameTables",
         "${rootProject.extra["crforge.builtTablesRoot"]}/${rootProject.extra["crforge.dataVersion"]}",
     )
-    systemProperty("crforge.exampleReplay", rootProject.file("examples/replays/ladder.json").absolutePath)
+    systemProperty(
+        "crforge.exampleReplay",
+        rootProject
+            .file(
+                "examples/${rootProject.extra["crforge.dataVersion"]}/battles/scripted_ladder/scenario.json",
+            ).absolutePath,
+    )
     args(file("src/test/resources").absolutePath)
 }
 
